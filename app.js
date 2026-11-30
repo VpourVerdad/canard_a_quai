@@ -1,5 +1,4 @@
-/* app.js : interface « Canard à quai ».
-   Flux temps réel : GTFS-RT trip-updates de Fil Bleu (open data). Tout tourne dans le téléphone. */
+/* app.js : interface « Coin de Poche » (Gustave, bus et tram en temps réel, météo des trajets). Tout tourne dans le téléphone. */
 (function () {
   'use strict';
   var NETS = {
@@ -22,7 +21,8 @@
     nets: {}, loading: false,
     favs: store.get('fb.favs', []), group: 'home',
     sheet: { open: false, mode: 'add', step: 0, net: 'fb', rq: '', ag: null, route: null, dir: null, stop: null, stopName: '', walk: 0, group: 'home', editId: null },
-    undo: null, toastTimer: 0
+    undo: null, toastTimer: 0,
+    view: 'home', set: store.get('cp.set', {}), wx: { raw: null, at: 0, locKey: '', err: null, loading: false, res: null, key: '' }, wxSearch: []
   };
   S.group = new Date().getHours() < 14 ? 'home' : 'work'; // matin : départ de la maison, après-midi : du travail
 
@@ -37,7 +37,7 @@
   }
   function used() {
     var u = {}; S.favs.forEach(function (f) { u[f.net || 'fb'] = 1; });
-    if (sh().open) u[sh().net] = 1;
+    if (sh().open && sh().mode !== 'wset') u[sh().net] = 1;
     var k = Object.keys(u); return k.length ? k : ['fb'];
   }
   function refreshNet(k, force) {
@@ -84,16 +84,15 @@
 
   // ---------- rendu des cartes (DOM persistant : les animations ne redémarrent pas à chaque seconde) ----------
   var FLAG = '<img class="flag" src="assets/panneau-arret.svg" alt="">';
-  var CAM = '25 30 470 412', POSE = { sleep: 'd-dort', hop: 'd-saute', rush: 'd-cours', lost: 'd-perdu', run: 'd-seul' };
-  var DUCK = '<svg class="duck" viewBox="' + CAM + '" aria-hidden="true"><use class="f-main" href="#d-dort"/><use class="f-a" href="#d-marche-a"/><use class="f-b" href="#d-marche-b"/></svg>';
+  var POSE = { sleep: 'debout', hop: 'saute', rush: 'course', lost: 'perdu', run: 'marche' };
   var TEMPLATE = '<div class="top"><span class="bdgw"></span><div class="meta"><div class="dest"></div><div class="stop"></div></div><button class="more" data-act="edit" aria-label="Modifier ce trajet">⋯</button></div>' +
     '<div class="main"><div class="eta"></div><div class="sub"></div></div>' +
-    '<div class="track" aria-hidden="true"><div class="lane"><span class="duckwrap sleep"><span class="bubble"></span>' + DUCK + '</span></div>' + FLAG + '</div>' +
+    '<div class="track" aria-hidden="true"><div class="lane"><span class="duckwrap sleep"><span class="bubble"></span><span class="gslot"></span></span></div>' + FLAG + '</div>' +
     '<div class="next"></div><div class="missed"></div>';
   var REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   var EGG = '<span class="egg"><svg viewBox="0 0 60 70" aria-hidden="true"><g class="b"><path d="M6 40 16 34 24 42 32 33 40 42 48 34 54 40C54 58 44 68 30 68 16 68 6 58 6 40Z" fill="#fff5e0" stroke="#d9c9a8" stroke-width="2"/></g><g class="t"><path d="M30 4C14 4 6 28 6 40L16 34 24 42 32 33 40 42 48 34 54 40C54 28 46 4 30 4Z" fill="#fff5e0" stroke="#d9c9a8" stroke-width="2"/></g></svg></span>';
   var TRAM = '<svg viewBox="0 0 96 43" aria-hidden="true"><path d="M2 32Q10 38 20 32T40 32T60 32T80 32T94 32V40H2Z" fill="#164292" opacity=".35"/><rect x="10" y="10" width="76" height="22" rx="7" fill="#164292"/><rect x="16" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="32" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="48" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="64" y="15" width="16" height="9" rx="2" fill="#fff"/><path d="M42 10 50 2H62" stroke="#24313D" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
-  var PHRASES = ['Permis de conduire catégorie Coin.', 'Prochain arrêt : la mare.', 'Je suis à l\'heure, moi. Et toi ?', 'Coin-coin, mais sans prise de bec.'];
+  var PHRASES = ['Permis de conduire catégorie Coin.', 'Prochain arrêt : la mare.', 'Je suis à l\'heure, moi. Et toi ?', 'Le quotidien sans prise de bec.', 'Tout baigne dans la mare !'];
   var els = {}, lastSig = '';
 
   function cardEl(f) {
@@ -130,8 +129,8 @@
       var s = Math.round(a.t - now), e = eta(s), leave = s - walkS;
       etaHtml = e.html; word = !!e.word; urgent = walkS ? leave <= 60 : s <= 120;
       sub = (s <= 0 ? '<span><b>À quai ! Coin-coin !</b></span>' : '<span>Arrivée à <b class="num">' + hhmm(a.t) + '</b></span>') + '<span>' +
-        (a.sched ? '<em class="tag">Horaire prévu, le canard dort encore</em>' : a.away === 0 ? 'Prochain arrêt du véhicule' : 'À ' + a.away + ' arrêt' + (a.away > 1 ? 's' : '') + ' d\'ici') + '</span>' +
-        (walkS ? '<span class="leave' + (leave <= 60 ? ' now' : '') + '">' + (leave <= 0 ? 'File, petit canard ! Pars maintenant.' : 'Marche ' + f.walk + ' min · pars dans ' + (leave < 60 ? leave + ' s' : Math.floor(leave / 60) + ' min')) + '</span>' : '');
+        (a.sched ? '<em class="tag">Horaire prévu, Gustave attend encore au chaud</em>' : a.away === 0 ? 'Prochain arrêt du véhicule' : 'À ' + a.away + ' arrêt' + (a.away > 1 ? 's' : '') + ' d\'ici') + '</span>' +
+        (walkS ? '<span class="leave' + (leave <= 60 ? ' now' : '') + '">' + (leave <= 0 ? 'Aux palmes ! Pars maintenant.' : 'Marche ' + f.walk + ' min · pars dans ' + (leave < 60 ? leave + ' s' : Math.floor(leave / 60) + ' min')) + '</span>' : '');
       nextHtml = arr.slice(pick + 1, pick + 4).map(function (x) { return '<span class="pill' + (x.sched ? ' sched' : '') + '">' + mins(x.t - now) + '</span>'; }).join('');
       if (pick > 0) missed = 'Trop tôt pour toi : passe dans ' + mins(arr[0].t - now);
       if (a.sched) { state = 'sleep'; }
@@ -145,24 +144,153 @@
     put(el, 'sub', '.sub', sub); put(el, 'next', '.next', nextHtml ? 'Puis ' + nextHtml : '');
     el.querySelector('.next').style.display = nextHtml ? '' : 'none'; put(el, 'missed', '.missed', esc(missed));
     var dw = el.querySelector('.duckwrap'), bb = el.querySelector('.bubble');
-    if (el._c.pose !== state) { el._c.pose = state; dw.querySelector('.f-main').setAttribute('href', '#' + POSE[state]); }
+    GUS.set(dw.querySelector('.gslot'), POSE[state]);
     cls(el, 'dw', '.duckwrap', 'duckwrap ' + state); dw.style.left = (pct * 100).toFixed(1) + '%';
     if (el._c.bub !== bubble) { el._c.bub = bubble; bb.textContent = bubble; bb.classList.toggle('on', !!bubble); }
     bb.classList.toggle('r', pct > 0.72);
     var egg = el.querySelector('.egg'); if (egg) egg.style.left = dw.style.left;
   }
 
-  var HELLO = function (g) { return '<div class="hello"><svg class="big" viewBox="' + CAM + '" data-act="quack" role="img" aria-label="Un canard"><use class="f-main" href="#d-seul"/><use class="cap" href="#cap"/></svg><h2>' + (g === 'home' ? 'Départ de la maison' : 'Départ du travail') + '</h2><p>Mare vide ! Ajoute ton premier trajet : la ligne, la direction et l\'arrêt. Le canard guette ton bus. <b>Tes horaires sans prise de bec.</b></p><button class="primary" data-act="add">Ajouter un trajet</button></div>'; };
+  var HELLO = function (g) { return '<div class="hello"><span class="big" data-act="quack" data-base="perdu" data-w="150" role="img" aria-label="Gustave">' + GUS.html('perdu', { w: 150 }) + '</span><h2>' + (g === 'home' ? 'Départ de la maison' : 'Départ du travail') + '</h2><p>Mare vide ! Ajoute ton premier trajet : la ligne, la direction et l\'arrêt. Gustave guette ton bus. <b>Le quotidien sans prise de bec.</b></p><button class="primary" data-act="add">Ajouter un trajet</button></div>'; };
+
+  // ---------- navigation ----------
+  var VIEWS = ['home', 'bus', 'wx'];
+  function go(v) {
+    S.view = v; window.scrollTo(0, 0);
+    if (v === 'wx') loadWx(false);
+    render();
+  }
+  function chrome() {
+    VIEWS.forEach(function (v) { $('#view-' + v).hidden = v !== S.view; document.body.classList.toggle('v-' + v, v === S.view); });
+    document.querySelectorAll('#nav button').forEach(function (b) {
+      var on = b.dataset.v === S.view, img = b.querySelector('img'), n = { home: 'accueil', bus: 'bus', wx: 'meteo' }[b.dataset.v];
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+      var src = 'ui/nav-' + n + (on ? '-actif' : '-normal') + '.svg'; if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    });
+    document.querySelectorAll('.mascot').forEach(function (m) { m.dataset.w = 44; if (!m._t) GUS.set(m, m.dataset.base || 'debout'); });
+  }
+  function setHtml(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+
+  // ---------- météo ----------
+  var cfg = function () { return S.set; };
+  var locOf = function () { return (S.set.loc && S.set.loc.lat != null) ? S.set.loc : WX.DEFAULTS.loc; };
+  var locKey = function (l) { return l.lat + ',' + l.lon; };
+  (function () { var c = store.get('cp.wx', null); if (c && c.raw && Date.now() - c.at < 6 * 3600e3) { S.wx.raw = c.raw; S.wx.at = c.at; S.wx.locKey = c.locKey; } })();
+  function loadWx(force) {
+    var w = S.wx, loc = locOf();
+    if (w.loading) return Promise.resolve();
+    if (!force && w.raw && w.locKey === locKey(loc) && Date.now() - w.at < 30 * 60e3) return Promise.resolve();
+    w.loading = true;
+    return WX.fetchForecast(loc).then(function (raw) { w.raw = raw; w.at = Date.now(); w.locKey = locKey(loc); w.err = null; w.key = ''; store.set('cp.wx', { raw: raw, at: w.at, locKey: w.locKey }); })
+      .catch(function (e) { w.err = e; }).then(function () { w.loading = false; render(); });
+  }
+  function wxRes(now) {
+    var w = S.wx; if (!w.raw || w.locKey !== locKey(locOf())) return null;
+    var key = w.at + '|' + Math.floor(now / 60) + '|' + JSON.stringify(S.set);
+    if (w.key !== key) { w.key = key; try { w.res = WX.analyze(w.raw, S.set, new Date(now * 1000)); } catch (e) { w.res = null; } }
+    return w.res;
+  }
+  var wxIcon = function (k, alt) { return '<img src="ui/meteo-' + k + '.svg" alt="' + (alt || '') + '" width="24" height="24">'; };
+  var ICONS = { soleil: 'Soleil', nuageux: 'Nuageux', pluie: 'Pluie', averse: 'Averses', orage: 'Orage', neige: 'Neige', brouillard: 'Brouillard', vent: 'Vent' };
+  function rainTxt(w) { return w.pp >= 50 || w.mm >= 0.5 ? 'Pluie ' + w.pp + ' %' : w.pp >= 30 ? 'Averse possible' : 'Sec'; }
+  function winCard(label, w, icon) {
+    return '<div class="win"><div class="l">' + label + '</div><div class="n">' + w.app + ' °C</div><div class="r">' + wxIcon(icon, ICONS[icon]) + rainTxt(w) + '</div></div>';
+  }
+
+  // ---------- prochain départ ----------
+  function nextFor(f, now) {
+    var i = info(f, now); if (!i || i === 'wait') return null;
+    var walkS = (f.walk || 0) * 60, arr = i.arr, pick = 0;
+    if (walkS) { pick = arr.findIndex(function (a) { return a.t - now >= walkS - 20; }); if (pick < 0) pick = arr.length; }
+    var a = arr[pick]; if (!a) return { i: i, a: null };
+    var s = Math.round(a.t - now); return { i: i, a: a, s: s, walkS: walkS, leave: s - walkS, f: f };
+  }
+  function focal(now) {
+    var g = new Date(now * 1000).getHours() < 14 ? 'home' : 'work', best = null;
+    var list = S.favs.filter(function (f) { return f.group === g; }); if (!list.length) list = S.favs;
+    list.forEach(function (f) { var n = nextFor(f, now); if (n && n.a && (!best || n.leave < best.leave)) best = n; });
+    return best;
+  }
+
+  // ---------- accueil ----------
+  function renderHome(now) {
+    var res = wxRes(now), fo = focal(now), ks = used(), netErr = ks.some(function (k) { return N(k).err && !N(k).feed; });
+    var ctx = {}, d = new Date(now * 1000), hr = d.getHours() + d.getMinutes() / 60, pre = res && !res.isToday ? res.label + ' : ' : '';
+    if (netErr) ctx.net = 'Pas de réseau : les horaires affichés peuvent être anciens.';
+    if (fo && (fo.walkS ? fo.leave <= 60 : fo.s <= 120)) ctx.leave = fo.leave <= 0 && fo.walkS ? 'File maintenant : ton ' + esc(fo.i.r.n) + ' arrive dans ' + mins(fo.s) + '.' : 'Ton ' + esc(fo.i.r.n) + ' arrive dans ' + mins(fo.s) + '.';
+    if (res) {
+      ['ice', 'rain', 'cold', 'hot', 'wind', 'night'].forEach(function (k) { if (res.flags[k]) ctx[k] = pre + res.flags[k]; });
+      if (res.office && res.isToday && hr < 9.5) ctx.morning = 'Départ prévu à ' + WX.fmt(WX.toMin(res.cfg.morning)) + ', retour vers ' + WX.fmt(WX.toMin(res.cfg.evening)) + '.';
+      if (res.office && res.isToday) ctx.office = 'Jour de bureau : départ à ' + WX.fmt(WX.toMin(res.cfg.morning)) + ', retour vers ' + WX.fmt(WX.toMin(res.cfg.evening)) + '.';
+      else if (!res.office) ctx.okWhy = 'Pas de jour de bureau dans les prochains jours. Profites-en pour flâner.';
+    }
+    var p = GUS.pick(ctx), hero = $('#hero');
+    if (!hero._built) { hero._built = true; hero.innerHTML = '<div class="t"><h1></h1><p></p></div><span class="hslot" data-act="quack" data-base=""></span>'; }
+    hero.querySelector('h1').textContent = p.line; hero.querySelector('p').textContent = p.why;
+    var hs = hero.querySelector('.hslot'); hs.dataset.base = p.pose; hs.dataset.w = 118; if (!hs._t) GUS.set(hs, p.pose);
+    hs.setAttribute('role', 'img'); hs.setAttribute('aria-label', 'Gustave');
+
+    var al = [];
+    if (res) res.alerts.forEach(function (x) { if (x.kind !== 'nuit' || !ctx.night) al.push(x); });
+    var al2 = res ? res.alerts : [];
+    setHtml($('#alerts-home'), al2.filter(function (x) { return x.kind === 'verglas' || x.kind === 'vent'; }).map(function (x) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(x.text) + '</span></div>'; }).join('') + (S.bannerMsgs || []).map(function (t) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(t) + '</span></div>'; }).join(''));
+
+    var hb = '<h2>Prochain départ</h2>';
+    if (!S.favs.length) hb += '<p class="hint">Aucun trajet enregistré. Ajoute ton bus ou ton tram pour voir ici le prochain départ.</p><button class="primary" data-act="addgo">Ajouter un trajet</button>';
+    else if (!used().every(function (k) { return N(k).data; })) hb += '<p class="hint">Gustave pêche les horaires…</p>';
+    else if (!fo) hb += '<p class="hint">Aucun passage utile pour le moment. Mare déserte !</p><button class="ghost more-l" data-act="view" data-v="bus">Voir mes trajets</button>';
+    else {
+      var e = eta(fo.s), f = fo.f;
+      hb += '<div class="top"><span class="bdgw">' + badge(fo.i.r) + '</span><div class="meta"><div class="dest">→ ' + esc(fo.a.head || fo.i.dir.h) + '</div><div class="stop">' + esc(fo.i.n.stopName[f.stop] || f.stop) + '</div></div></div>' +
+        '<div class="kv"><span class="big">' + e.html + '</span><span class="hint">' + (fo.walkS ? (fo.leave <= 0 ? 'Pars maintenant !' : 'Pars dans ' + (fo.leave < 60 ? fo.leave + ' s' : Math.floor(fo.leave / 60) + ' min')) + ' (marche ' + f.walk + ' min)' : 'Arrivée à ' + hhmm(fo.a.t)) + (fo.a.sched ? ' · horaire prévu' : '') + '</span></div>' +
+        '<button class="ghost more-l" data-act="view" data-v="bus">Tous mes trajets</button>';
+    }
+    setHtml($('#home-bus'), hb);
+
+    var hw = '<h2>Météo des trajets</h2>';
+    if (!res) hw += '<p class="hint">' + (S.wx.err && !S.wx.raw ? 'Bec dans l’eau ! Impossible de récupérer la météo pour le moment.' : 'Gustave consulte les nuages…') + '</p>';
+    else hw += '<p class="hint">' + esc(res.label) + (res.office ? '' : ' (hors jours de bureau)') + '</p><div class="row2">' + winCard('Matin · ' + WX.fmt(res.M.from), res.M, res.mIcon) + winCard('Soir · ' + WX.fmt(res.E.from), res.E, res.eIcon) + '</div><p class="hint" style="margin:0">À prévoir : ' + esc(res.pack.join(', ')) + '.</p><button class="ghost more-l" data-act="view" data-v="wx">Voir le détail</button>';
+    setHtml($('#home-wx'), hw);
+  }
+
+  // ---------- onglet météo ----------
+  function renderWx(now) {
+    var res = wxRes(now), hero = $('#wx-hero');
+    $('#wx-loc').textContent = locOf().name;
+    if (!res) {
+      hero.innerHTML = ''; hero._built = false;
+      setHtml($('#wx-win'), ''); setHtml($('#wx-alerts'), '');
+      setHtml($('#wx-day'), '<p class="hint">' + (S.wx.err && !S.wx.raw ? 'Bec dans l’eau ! Impossible de récupérer la météo. Vérifie ta connexion.' : 'Gustave consulte les nuages…') + '</p>');
+      return;
+    }
+    var ctx = {}; ['ice', 'rain', 'cold', 'hot', 'wind', 'night'].forEach(function (k) { if (res.flags[k]) ctx[k] = res.flags[k]; });
+    if (res.office) ctx.office = res.sub; ctx.okWhy = res.sub;
+    var p = GUS.pick(ctx);
+    if (!hero._built) { hero._built = true; hero.innerHTML = '<div class="t"><h1></h1><p></p></div><span class="hslot" data-act="quack" data-base=""></span>'; }
+    hero.querySelector('h1').textContent = res.head; hero.querySelector('p').textContent = (res.isToday ? '' : res.label + ' · ') + res.sub;
+    var hs = hero.querySelector('.hslot'); hs.dataset.base = p.pose; hs.dataset.w = 118; if (!hs._t) GUS.set(hs, p.pose);
+    setHtml($('#wx-alerts'), res.alerts.map(function (x) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(x.text) + '</span></div>'; }).join(''));
+    setHtml($('#wx-win'), winCard('Matin · ' + WX.fmt(res.M.from) + ' à ' + WX.fmt(res.M.to), res.M, res.mIcon) + winCard('Soir · ' + WX.fmt(res.E.from) + ' à ' + WX.fmt(res.E.to), res.E, res.eIcon));
+    var mn = -2, mx = 30, onH = function (h) { return (h * 60 < res.M.to && (h + 1) * 60 > res.M.from) || (h * 60 < res.E.to && (h + 1) * 60 > res.E.from); };
+    var bars = res.hourly.map(function (x) { return '<div class="c' + (onH(x.h) ? ' on' : '') + '"><i style="height:' + Math.max(6, Math.round((Math.min(mx, Math.max(mn, x.t)) - mn) / (mx - mn) * 100)) + '%"></i>' + (x.pp >= 50 ? '<b>●</b>' : '') + '</div>'; }).join('');
+    var ax = res.hourly.map(function (x) { return '<span>' + (x.h % 2 ? '' : x.h) + '</span>'; }).join('');
+    setHtml($('#wx-day'), '<h2>' + esc(res.label) + ' heure par heure</h2><p class="hint" style="margin:0">Températures ressenties en barres ; tes trajets sont surlignés ; ● = pluie probable.</p><div class="bars" role="img" aria-label="Températures par heure">' + bars + '</div><div class="ax">' + ax + '</div>' +
+      '<div class="sun"><span>Lever du soleil : ' + WX.fmt(res.rise) + '</span><span>Coucher : ' + WX.fmt(res.set) + '</span></div>' +
+      '<h2 style="margin-top:6px">À emporter</h2><ul style="margin:0;padding-left:18px;line-height:1.5">' + res.pack.map(function (t) { return '<li>' + esc(t.charAt(0).toUpperCase() + t.slice(1)) + '</li>'; }).join('') + '</ul>');
+  }
 
   function render() {
     var now = Date.now() / 1000, g = S.group;
+    chrome();
     ['home', 'work'].forEach(function (k) {
       var t = $('#tab-' + k), n = S.favs.filter(function (f) { return f.group === k; }).length;
       t.setAttribute('aria-selected', String(k === g)); t.querySelector('.count').textContent = n ? '· ' + n : '';
     });
     var ready = used().every(function (k) { return !!N(k).data; });
     document.body.classList.toggle('ready', ready);
-    if (!ready) { return; }
+    if (S.view === 'home') renderHome(now);
+    else if (S.view === 'wx') renderWx(now);
+    if (!ready) { status(now); return; }
     var list = S.favs.filter(function (f) { return f.group === g; });
     var sig = g + '|' + list.map(function (f) { return f.id; }).join(',');
     if (sig !== lastSig) {
@@ -179,7 +307,7 @@
       S.hatch = null;
       lastSig = sig;
     }
-    list.forEach(function (f) { updateCard(els[f.id], f, now); });
+    if (S.view === 'bus') list.forEach(function (f) { updateCard(els[f.id], f, now); });
     status(now);
   }
   function status(now) {
@@ -198,6 +326,7 @@
       if (n.feed && n.data && FB.matchRatio(n.feed, n.data) < 0.5) banner.push(nm + ' : la liste des lignes embarquée ne correspond plus au réseau (mise à jour des données en attente).');
       if (n.data && Number(n.data.end) < today) banner.push(nm + ' : les horaires embarqués sont périmés (fin ' + n.data.end + ').');
     });
+    S.bannerMsgs = banner;
     var b = $('#banner'); b.hidden = !banner.length; b.textContent = banner.join(' ');
   }
 
@@ -214,7 +343,9 @@
   function closeSheet() { sh().open = false; $('#scrim').classList.remove('on'); $('#sheet').classList.remove('on'); document.body.style.overflow = ''; }
 
   function renderSheet() {
-    var s = sh(), body = $('#sheet-body'), title = $('#sheet-title'), back = $('#sheet-back'), D = N(s.net).data;
+    var s = sh();
+    if (s.mode === 'wset') return renderWxSet();
+    var body = $('#sheet-body'), title = $('#sheet-title'), back = $('#sheet-back'), D = N(s.net).data;
     back.hidden = s.mode === 'edit' || s.step === 0;
     if (s.step === 0) {
       title.textContent = 'Quel réseau ?';
@@ -264,6 +395,19 @@
     }
     body.scrollTop = 0;
   }
+  function setSet(p) { S.set = Object.assign({}, S.set, p); store.set('cp.set', S.set); S.wx.key = ''; render(); }
+  function renderWxSet() {
+    var c = Object.assign({}, WX.DEFAULTS, S.set), body = $('#sheet-body'), names = [['L', 1], ['M', 2], ['M', 3], ['J', 4], ['V', 5], ['S', 6], ['D', 0]];
+    $('#sheet-title').textContent = 'Réglages météo'; $('#sheet-back').hidden = true;
+    body.innerHTML =
+      '<p class="set-h">Lieu</p><div class="field"><span class="hint">Prévisions pour : <b>' + esc(c.loc.name) + '</b></span><input type="search" id="wloc" placeholder="Chercher une ville" autocomplete="off" aria-label="Chercher une ville"><div class="stops" id="wlocres"></div></div>' +
+      '<p class="set-h">Jours de bureau</p><div class="opt" role="group" aria-label="Jours de bureau">' + names.map(function (n) { return '<button data-act="wday" data-d="' + n[1] + '" aria-pressed="' + (c.days.indexOf(n[1]) >= 0) + '" aria-label="' + WX.DAYS[n[1]] + '">' + WX.DAYS[n[1]].slice(0, 3) + '.</button>'; }).join('') + '</div>' +
+      '<p class="set-h">Tes trajets</p><div class="field"><label for="wm">Départ le matin</label><input type="time" id="wm" value="' + c.morning + '"></div><div class="field"><label for="we">Départ le soir</label><input type="time" id="we" value="' + c.evening + '"></div>' +
+      '<div class="field"><span class="l">Durée porte à porte</span><div class="stepper"><button data-act="wdur" data-d="-5" aria-label="Moins cinq minutes">−</button><output id="wdur">' + c.dur + ' min</output><button data-act="wdur" data-d="5" aria-label="Plus cinq minutes">+</button></div><span class="hint">Marche et transport compris : l\'appli regarde la météo sur cette durée.</span></div>' +
+      '<p class="set-h">Ta sensibilité à la chaleur</p><div class="opt" role="group" aria-label="Sensibilité à la chaleur">' + [[3, 'J\'ai vite chaud'], [0, 'Normale'], [-3, 'Je suis frileux']].map(function (h) { return '<button data-act="wheat" data-v="' + h[0] + '" aria-pressed="' + (c.heat === h[0]) + '">' + h[1] + '</button>'; }).join('') + '</div>' +
+      '<button class="primary" data-act="close">Terminé</button>';
+  }
+  var locT = 0;
   function fillRoutes() {
     var s = sh(), D = N(s.net).data, nq = norm(s.rq.trim()), out = '';
     D.routes.forEach(function (r, i) {
@@ -305,10 +449,11 @@
     clearTimeout(S.toastTimer); S.toastTimer = setTimeout(function () { $('#toast').classList.remove('on'); }, 5000);
   }
 
-  // ---------- coin-coin (synthétisé, uniquement quand tu touches le canard) ----------
+  // ---------- coin-coin (synthétisé, uniquement quand tu touches Gustave) ----------
   function quackPose() {
-    document.querySelectorAll('.icon-btn .f-main, .hello .big .f-main').forEach(function (u) {
-      u.setAttribute('href', '#d-coincoin'); clearTimeout(u._t); u._t = setTimeout(function () { u.setAttribute('href', '#d-seul'); }, 1000);
+    document.querySelectorAll('.mascot, .hslot, .hello .big').forEach(function (u) {
+      GUS.set(u, 'coincoin'); clearTimeout(u._t);
+      u._t = setTimeout(function () { u._t = 0; GUS.set(u, u.dataset.base || 'perdu'); }, 1000);
     });
   }
   var coin = null;
@@ -349,6 +494,13 @@
     if (a === 'group') { S.group = el.dataset.g; render(); }
     else if (a === 'refresh') { quack(); if (!tapDuck(el) && Math.random() < 0.25) whisper(el); refresh(true); }
     else if (a === 'quack') { quack(); if (!tapDuck(el)) whisper(el); }
+    else if (a === 'view') go(el.dataset.v);
+    else if (a === 'addgo') { S.view = 'bus'; render(); openSheet('add'); }
+    else if (a === 'wxset') { var s2 = sh(); s2.open = true; s2.mode = 'wset'; renderSheet(); $('#scrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden'; }
+    else if (a === 'wday') { var c0 = Object.assign({}, WX.DEFAULTS, S.set), d0 = Number(el.dataset.d), ds = c0.days.slice(), ix = ds.indexOf(d0); if (ix >= 0) ds.splice(ix, 1); else ds.push(d0); setSet({ days: ds }); renderWxSet(); }
+    else if (a === 'wheat') { setSet({ heat: Number(el.dataset.v) }); renderWxSet(); }
+    else if (a === 'wdur') { var c1 = Object.assign({}, WX.DEFAULTS, S.set); setSet({ dur: Math.max(15, Math.min(120, c1.dur + Number(el.dataset.d))) }); $('#wdur').textContent = Object.assign({}, WX.DEFAULTS, S.set).dur + ' min'; }
+    else if (a === 'wloc') { var l = S.wxSearch[Number(el.dataset.i)]; if (l) { setSet({ loc: l }); loadWx(true); renderWxSet(); } }
     else if (a === 'add') openSheet('add');
     else if (a === 'edit') openSheet('edit', S.favs.filter(function (f) { return f.id === el.dataset.id; })[0]);
     else if (a === 'close') closeSheet();
@@ -364,22 +516,31 @@
     else if (a === 'del') del();
     else if (a === 'undo') { if (S.undo) S.undo(); S.undo = null; $('#toast').classList.remove('on'); }
   });
-  document.addEventListener('input', function (ev) { if (ev.target.id === 'q') fillStops(ev.target.value); if (ev.target.id === 'rq') { sh().rq = ev.target.value; fillRoutes(); } });
+  document.addEventListener('change', function (ev) {
+    if (ev.target.id === 'wm' && ev.target.value) setSet({ morning: ev.target.value });
+    if (ev.target.id === 'we' && ev.target.value) setSet({ evening: ev.target.value });
+  });
+  document.addEventListener('input', function (ev) {
+    if (ev.target.id === 'wloc') {
+      clearTimeout(locT); var q = ev.target.value.trim(); if (q.length < 2) { $('#wlocres').innerHTML = ''; return; }
+      locT = setTimeout(function () { WX.search(q).then(function (r) { S.wxSearch = r; var box = $('#wlocres'); if (box) box.innerHTML = r.length ? r.map(function (x, i) { return '<button data-act="wloc" data-i="' + i + '"><span>' + esc(x.name) + '</span></button>'; }).join('') : '<p class="hint">Aucune ville trouvée.</p>'; }).catch(function () { var box = $('#wlocres'); if (box) box.innerHTML = '<p class="hint">Recherche impossible hors connexion.</p>'; }); }, 300);
+    } if (ev.target.id === 'q') fillStops(ev.target.value); if (ev.target.id === 'rq') { sh().rq = ev.target.value; fillRoutes(); } });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && sh().open) closeSheet(); });
-  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { refresh(); render(); } });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { refresh(); loadWx(false); render(); } });
   window.addEventListener('online', refresh);
 
   // ---------- démarrage ----------
   render();
+  GUS.preload();
   Promise.all(used().map(ensure)).then(function () {
     var cur = S.favs.filter(function (f) { return f.group === S.group; }).length;
     if (!cur && S.favs.length) S.group = S.favs[0].group;
-    render(); return refresh(true);
+    render(); loadWx(false); return refresh(true);
   }).catch(function (e) {
     $('#banner').hidden = false; $('#banner').textContent = 'Impossible de charger les horaires (' + e.message + ').';
   });
   setInterval(render, 1000);
-  setInterval(function () { if (document.visibilityState === 'visible') refresh(); }, REFRESH_MS);
+  setInterval(function () { if (document.visibilityState === 'visible') { refresh(); loadWx(false); } }, REFRESH_MS);
   if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }
   window.__FB = S; // pratique pour le débogage
 })();

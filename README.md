@@ -1,11 +1,12 @@
-# Canard à quai
+# Coin de Poche
 
-Application web installable (PWA) avec un colvert qui guette ton bus : tu choisis une ligne, une direction et un arrêt, et elle affiche
-dans combien de temps arrive le prochain bus ou tram, en temps réel (compte à rebours à la seconde).
-Deux onglets, Maison et Travail, pour voir tout ce qui part de là où tu es, d'un coup d'œil.
+Application web installable (PWA), *Le quotidien sans prise de bec*, avec Gustave le canard. Trois écrans :
+- **Accueil** : une phrase de Gustave sur ta journée, le prochain départ de ton bus ou tram, et un résumé météo de tes trajets.
+- **Bus** : tes trajets (ligne, direction, arrêt) en temps réel, avec les onglets Maison et Travail.
+- **Météo** : la météo sur tes deux fenêtres de trajet seulement (matin et soir), avec des conseils d'habillage (parapluie, couches, verglas, nuit).
 
 Deux réseaux, tous deux en open data (GTFS et GTFS-RT) : Fil Bleu (Tours Métropole, Licence Ouverte 2.0) et Rémi (Région Centre-Val de Loire, cars interurbains des départements 18, 28, 36, 37, 41 et 45, licence ODbL 1.0 : `data-remi.json` est une base dérivée, partagée ici sous la même licence).
-Aucune clé d'API, aucun serveur : l'application interroge directement les flux temps réel depuis ton téléphone.
+La météo vient d'[Open-Meteo](https://open-meteo.com/) (CC BY 4.0). Aucune clé d'API, aucun serveur : l'application interroge directement les flux depuis ton téléphone. Tes trajets et réglages restent dans ton navigateur.
 
 ## Installer sur Android (10 minutes, gratuit)
 
@@ -55,16 +56,15 @@ L'appli affiche un bandeau si `data.json` est périmé ou ne correspond plus au 
 - Les heures sont calculées avec le fuseau du téléphone : il doit être sur l'heure de Paris.
 - Les perturbations (flux `service-alerts`) ne sont pas encore affichées.
 
-## Petites animations
+## Gustave et les animations
 
-- Le canard avance vers le panneau d'arrêt à mesure que le bus approche (échelle : 15 minutes).
-- Il se dandine en marchant, saute de joie sous une minute, court quand il faut partir, dort si le bus n'est pas encore parti, et est trempé sans réseau.
-- Nouveau trajet : un œuf éclot. Suppression : la carte s'envole (« Bonne migration ! »), avec un bouton Annuler.
-- Toucher le canard en haut à droite : coin-coin et, parfois, une phrase secrète.
-- Un secret : cinq touches rapides sur le canard (en moins de 3 secondes).
+- Gustave avance vers le panneau d'arrêt à mesure que le bus approche (échelle : 15 minutes) : il marche, saute de joie sous une minute, court quand il faut partir.
+- Sur l'accueil, sa pose suit la priorité du kit graphique : pas de réseau, départ imminent, verglas, pluie, froid, chaleur, vent, nuit, matin, bureau, sourire. Chaque phrase de canard est suivie d'une explication.
+- Nouveau trajet : un œuf éclot. Suppression : la carte s'envole, avec un bouton Annuler.
+- Toucher Gustave : coin-coin (`assets/coin.mp3`) et, parfois, une phrase. Un secret : cinq touches rapides.
 
 Les animations sont désactivées si ton téléphone est réglé sur « réduire les animations ».
 
 ## Graphismes
 
-Les visuels (canard en 8 poses, mare, panneau d'arrêt, logo) sont dans `assets/` au format SVG. `index.html` en reprend les poses ; la mare et le panneau sont chargés depuis `assets/`.
+Kit « Coin de Poche » : poses de Gustave en WebP dans `gustave/` (nettoyées et recadrées depuis le kit PNG, canevas commun 320 × 340), pictogrammes de navigation et météo dans `ui/`, polices Balsamiq Sans et Nunito Sans dans `fonts/` (hébergées localement). Le choix des poses est centralisé dans `gustave.js` ; la météo (analyse et phrases) dans `weather.js`.
