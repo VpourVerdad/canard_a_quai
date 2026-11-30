@@ -111,7 +111,8 @@ header { display: flex; align-items: center; gap: 10px; }
 @keyframes wobble { 0%, 55%, 100% { transform: rotate(0); } 10% { transform: rotate(-10deg); } 22% { transform: rotate(10deg); } 34% { transform: rotate(-9deg); } 46% { transform: rotate(7deg); } }
 @keyframes crack-top { 0%, 50% { transform: none; opacity: 1; } 100% { transform: translate(-10px, -24px) rotate(-30deg); opacity: 0; } }
 @keyframes crack-bot { 0%, 50% { opacity: 1; } 100% { opacity: 0; transform: translateY(5px); } }
-#tram { z-index: 15; position: fixed; left: 0; bottom: calc(150px + env(safe-area-inset-bottom)); width: 96px; pointer-events: none; z-index: 5; animation: sail 3.5s linear forwards; }
+#tram { position: fixed; left: 0; bottom: calc(4px + env(safe-area-inset-bottom)); width: 96px; pointer-events: none; z-index: 40; animation: sail 3.5s linear forwards; }
+body.tramming #status > * { opacity: .12; transition: opacity .3s; }
 #tram svg { width: 96px; height: 43px; display: block; animation: bobtram .9s ease-in-out infinite; }
 @keyframes sail { from { transform: translateX(-110px); } to { transform: translateX(calc(100vw + 10px)); } }
 @keyframes bobtram { 50% { transform: translateY(-3px) rotate(-2deg); } }

@@ -306,25 +306,17 @@
   }
 
   // ---------- coin-coin (synthétisé, uniquement quand tu touches le canard) ----------
-  var audio = null;
   function quackPose() {
     document.querySelectorAll('.icon-btn .f-main, .hello .big .f-main').forEach(function (u) {
       u.setAttribute('href', '#d-coincoin'); clearTimeout(u._t); u._t = setTimeout(function () { u.setAttribute('href', '#d-seul'); }, 1000);
     });
   }
+  var coin = null;
   function quack() {
     quackPose();
     try {
-      var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-      audio = audio || new AC(); if (audio.state === 'suspended') audio.resume();
-      var t = audio.currentTime;
-      [0, 0.2].forEach(function (d, k) {
-        var o = audio.createOscillator(), g = audio.createGain(), f = audio.createBiquadFilter();
-        o.type = 'sawtooth'; o.frequency.setValueAtTime(k ? 470 : 540, t + d); o.frequency.exponentialRampToValueAtTime(290, t + d + 0.13);
-        f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.6;
-        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.45, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.15);
-        o.connect(f); f.connect(g); g.connect(audio.destination); o.start(t + d); o.stop(t + d + 0.17);
-      });
+      coin = coin || new Audio('assets/coin.mp3'); coin.currentTime = 0;
+      var p = coin.play(); if (p && p.catch) p.catch(function () {});
     } catch (e) {}
   }
 
@@ -335,7 +327,7 @@
     if (taps.length < 5) return false;
     taps = []; S.cond = true; document.body.classList.add('conducteur');
     toast('Terminus : tout le monde descend dans la mare !');
-    if (!REDUCED) { var d = document.createElement('div'); d.id = 'tram'; d.innerHTML = TRAM; document.body.appendChild(d); setTimeout(function () { d.remove(); }, 3600); }
+    if (!REDUCED) { var d = document.createElement('div'); d.id = 'tram'; d.innerHTML = TRAM; document.body.appendChild(d); document.body.classList.add('tramming'); setTimeout(function () { d.remove(); document.body.classList.remove('tramming'); }, 3600); }
     return true;
   }
   function whisper() { toast(PHRASES[Math.floor(Math.random() * PHRASES.length)]); }
