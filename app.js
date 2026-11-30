@@ -1,0 +1,323 @@
+/* app.js : interface « Canard à quai ».
+   Flux temps réel : GTFS-RT trip-updates de Fil Bleu (open data). Tout tourne dans le téléphone. */
+(function () {
+  'use strict';
+  var RT_URL = 'https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/trip-updates';
+  var REFRESH_MS = 15000;
+
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var store = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+  var norm = function (s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); };
+  var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
+
+  var S = {
+    data: null, idx: null, stopName: {}, feed: null, fetchedAt: 0, err: null, loading: false,
+    favs: store.get('fb.favs', []), group: 'home',
+    sheet: { open: false, mode: 'add', step: 1, route: null, dir: null, stop: null, stopName: '', walk: 0, group: 'home', editId: null },
+    undo: null, toastTimer: 0
+  };
+  S.group = new Date().getHours() < 14 ? 'home' : 'work'; // matin : départ de la maison, après-midi : du travail
+
+  // ---------- données ----------
+  function loadData() {
+    return fetch('data.json').then(function (r) { if (!r.ok) throw new Error('data.json ' + r.status); return r.json(); }).then(function (d) {
+      S.data = d; S.idx = FB.buildIndex(d);
+      d.stops.forEach(function (s) { S.stopName[s[0]] = s[1]; });
+      var cur = S.favs.filter(function (f) { return f.group === S.group; }).length;
+      if (!cur && S.favs.length) S.group = S.favs[0].group;
+    });
+  }
+  function refresh() {
+    if (S.loading) return Promise.resolve();
+    S.loading = true; $('#refresh').classList.add('spin');
+    var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 10000);
+    return fetch(RT_URL, { cache: 'no-store', signal: ctl.signal })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then(function (b) { S.feed = FB.decodeFeed(new Uint8Array(b)); S.fetchedAt = Date.now(); S.err = null; })
+      .catch(function (e) { S.err = e; })
+      .then(function () { clearTimeout(to); S.loading = false; setTimeout(function () { $('#refresh').classList.remove('spin'); }, 400); render(); });
+  }
+
+  // ---------- calculs ----------
+  function route(i) { return S.data.routes[i]; }
+  function badge(r) {
+    return '<span class="badge' + (r.t === 0 ? ' tram' : '') + '" style="background:' + esc(r.c) + ';color:' + esc(r.tc) + '">' + esc(r.n) + '</span>';
+  }
+  function info(f, now) {
+    var di = S.idx.dir[f.route + '|' + f.d];
+    if (di === undefined) return null;
+    var d = S.data.dirs[di];
+    var arr = FB.arrivalsFor(S.feed, S.data, S.idx, di, f.stop, now);
+    return { di: di, dir: d, r: route(d.r), arr: arr };
+  }
+  function eta(s) {
+    if (s <= 0) return { html: 'À quai', word: true };
+    if (s < 60) return { html: s + '<small>s</small>' };
+    var m = Math.floor(s / 60);
+    if (s < 300) return { html: m + '<small>min ' + String(s % 60).padStart(2, '0') + '</small>' };
+    return { html: m + '<small>min</small>' };
+  }
+  function mins(s) { return s < 60 ? '< 1 min' : Math.floor(s / 60) + ' min'; }
+
+  // ---------- rendu des cartes (DOM persistant : les animations ne redémarrent pas à chaque seconde) ----------
+  var FLAG = '<img class="flag" src="assets/panneau-arret.svg" alt="">';
+  var CAM = '25 30 470 412', POSE = { sleep: 'd-dort', hop: 'd-saute', rush: 'd-cours', lost: 'd-perdu', run: 'd-seul' };
+  var DUCK = '<svg class="duck" viewBox="' + CAM + '" aria-hidden="true"><use class="f-main" href="#d-dort"/><use class="f-a" href="#d-marche-a"/><use class="f-b" href="#d-marche-b"/></svg>';
+  var TEMPLATE = '<div class="top"><span class="bdgw"></span><div class="meta"><div class="dest"></div><div class="stop"></div></div><button class="more" data-act="edit" aria-label="Modifier ce trajet">⋯</button></div>' +
+    '<div class="main"><div class="eta"></div><div class="sub"></div></div>' +
+    '<div class="track" aria-hidden="true"><div class="lane"><span class="duckwrap sleep"><span class="bubble"></span>' + DUCK + '</span></div>' + FLAG + '</div>' +
+    '<div class="next"></div><div class="missed"></div>';
+  var REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var EGG = '<span class="egg"><svg viewBox="0 0 60 70" aria-hidden="true"><g class="b"><path d="M6 40 16 34 24 42 32 33 40 42 48 34 54 40C54 58 44 68 30 68 16 68 6 58 6 40Z" fill="#fff5e0" stroke="#d9c9a8" stroke-width="2"/></g><g class="t"><path d="M30 4C14 4 6 28 6 40L16 34 24 42 32 33 40 42 48 34 54 40C54 28 46 4 30 4Z" fill="#fff5e0" stroke="#d9c9a8" stroke-width="2"/></g></svg></span>';
+  var TRAM = '<svg viewBox="0 0 96 43" aria-hidden="true"><path d="M2 32Q10 38 20 32T40 32T60 32T80 32T94 32V40H2Z" fill="#164292" opacity=".35"/><rect x="10" y="10" width="76" height="22" rx="7" fill="#164292"/><rect x="16" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="32" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="48" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="64" y="15" width="16" height="9" rx="2" fill="#fff"/><path d="M42 10 50 2H62" stroke="#24313D" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
+  var PHRASES = ['Permis de conduire catégorie Coin.', 'Prochain arrêt : la mare.', 'Je suis à l\'heure, moi. Et toi ?', 'Coin-coin, mais sans prise de bec.'];
+  var els = {}, lastSig = '';
+
+  function cardEl(f) {
+    var el = document.createElement('article'); el.className = 'card'; el.dataset.id = f.id; el.innerHTML = TEMPLATE; el._c = {};
+    el.querySelector('.more').dataset.id = f.id; return el;
+  }
+  function flags(el) { return (el._fly ? ' fly' : '') + (el._hatch ? ' hatch' : ''); }
+  function put(el, key, sel, html) { if (el._c[key] !== html) { el._c[key] = html; el.querySelector(sel).innerHTML = html; } }
+  function cls(el, key, sel, v) { if (el._c[key] !== v) { el._c[key] = v; el.querySelector(sel).className = v; } }
+
+  function updateCard(el, f, now) {
+    var i = info(f, now), urgent = false, empty = false;
+    if (!i) {
+      put(el, 'bdg', '.bdgw', ''); put(el, 'dest', '.dest', 'Ligne introuvable'); put(el, 'stop', '.stop', 'Ce trajet n\'existe plus dans les données actuelles');
+      put(el, 'eta', '.eta', ''); put(el, 'sub', '.sub', ''); put(el, 'next', '.next', ''); put(el, 'missed', '.missed', '');
+      el.className = 'card empty' + flags(el); el.querySelector('.track').style.display = 'none'; el.querySelector('.next').style.display = 'none'; return;
+    }
+    el.querySelector('.track').style.display = '';
+    var walkS = (f.walk || 0) * 60, arr = i.arr, pick = 0;
+    if (walkS) { pick = arr.findIndex(function (a) { return a.t - now >= walkS - 20; }); if (pick < 0) pick = arr.length; }
+    var a = arr[pick];
+    put(el, 'bdg', '.bdgw', badge(i.r)); put(el, 'stop', '.stop', esc(S.stopName[f.stop] || f.stop));
+    put(el, 'dest', '.dest', '→ ' + esc(a && a.head ? a.head : i.dir.h));
+    var state = 'sleep', pct = 0.06, bubble = '', etaHtml, word = false, sub, nextHtml = '', missed = '';
+    if (!a) {
+      empty = true; etaHtml = '—'; word = true;
+      sub = '<span>' + (arr.length ? 'Plus aucun passage utile' : 'Aucun passage annoncé. Mare déserte !') + '</span><span>' + (arr.length ? '' : 'Aucun passage prévu dans les 4 prochaines heures') + '</span>';
+    } else {
+      var s = Math.round(a.t - now), e = eta(s), leave = s - walkS;
+      etaHtml = e.html; word = !!e.word; urgent = walkS ? leave <= 60 : s <= 120;
+      sub = (s <= 0 ? '<span><b>À quai ! Coin-coin !</b></span>' : '<span>Arrivée à <b class="num">' + hhmm(a.t) + '</b></span>') + '<span>' +
+        (a.sched ? '<em class="tag">Horaire prévu, le canard dort encore</em>' : a.away === 0 ? 'Prochain arrêt du véhicule' : 'À ' + a.away + ' arrêt' + (a.away > 1 ? 's' : '') + ' d\'ici') + '</span>' +
+        (walkS ? '<span class="leave' + (leave <= 60 ? ' now' : '') + '">' + (leave <= 0 ? 'File, petit canard ! Pars maintenant.' : 'Marche ' + f.walk + ' min · pars dans ' + (leave < 60 ? leave + ' s' : Math.floor(leave / 60) + ' min')) + '</span>' : '');
+      nextHtml = arr.slice(pick + 1, pick + 4).map(function (x) { return '<span class="pill' + (x.sched ? ' sched' : '') + '">' + mins(x.t - now) + '</span>'; }).join('');
+      if (pick > 0) missed = 'Trop tôt pour toi : passe dans ' + mins(arr[0].t - now);
+      if (a.sched) { state = 'sleep'; }
+      else if (walkS && leave <= 0 && s > 0) { state = 'rush'; bubble = 'Cours !'; pct = 0.94; }
+      else if (s < 60) { state = 'hop'; bubble = 'Coin-coin !'; pct = 0.94; }
+      else { state = 'run'; pct = 0.06 + 0.88 * (1 - Math.min(s, 900) / 900); }
+    }
+    if (S.err) { state = 'lost'; bubble = ''; }
+    el.className = 'card' + (urgent ? ' urgent' : '') + (empty ? ' empty' : '') + flags(el);
+    put(el, 'eta', '.eta', etaHtml); cls(el, 'etac', '.eta', 'eta' + (word ? ' word' : ''));
+    put(el, 'sub', '.sub', sub); put(el, 'next', '.next', nextHtml ? 'Puis ' + nextHtml : '');
+    el.querySelector('.next').style.display = nextHtml ? '' : 'none'; put(el, 'missed', '.missed', esc(missed));
+    var dw = el.querySelector('.duckwrap'), bb = el.querySelector('.bubble');
+    if (el._c.pose !== state) { el._c.pose = state; dw.querySelector('.f-main').setAttribute('href', '#' + POSE[state]); }
+    cls(el, 'dw', '.duckwrap', 'duckwrap ' + state); dw.style.left = (pct * 100).toFixed(1) + '%';
+    if (el._c.bub !== bubble) { el._c.bub = bubble; bb.textContent = bubble; bb.classList.toggle('on', !!bubble); }
+    bb.classList.toggle('r', pct > 0.72);
+    var egg = el.querySelector('.egg'); if (egg) egg.style.left = dw.style.left;
+  }
+
+  var HELLO = function (g) { return '<div class="hello"><svg class="big" viewBox="' + CAM + '" data-act="quack" role="img" aria-label="Un canard"><use class="f-main" href="#d-seul"/><use class="cap" href="#cap"/></svg><h2>' + (g === 'home' ? 'Départ de la maison' : 'Départ du travail') + '</h2><p>Mare vide ! Ajoute ton premier trajet : la ligne, la direction et l\'arrêt. Le canard guette ton bus. <b>Tes horaires sans prise de bec.</b></p><button class="primary" data-act="add">Ajouter un trajet</button></div>'; };
+
+  function render() {
+    var now = Date.now() / 1000, g = S.group;
+    ['home', 'work'].forEach(function (k) {
+      var t = $('#tab-' + k), n = S.favs.filter(function (f) { return f.group === k; }).length;
+      t.setAttribute('aria-selected', String(k === g)); t.querySelector('.count').textContent = n ? '· ' + n : '';
+    });
+    var ready = !!S.data;
+    document.body.classList.toggle('ready', ready);
+    if (!ready) { return; }
+    var list = S.favs.filter(function (f) { return f.group === g; });
+    var sig = g + '|' + list.map(function (f) { return f.id; }).join(',');
+    if (sig !== lastSig) {
+      var box = $('#list'); box.innerHTML = ''; els = {};
+      if (!list.length) box.innerHTML = HELLO(g);
+      list.forEach(function (f) {
+        var el = els[f.id] = cardEl(f); box.appendChild(el);
+        if (S.hatch === f.id && !REDUCED) {
+          el._hatch = true; el.querySelector('.lane').insertAdjacentHTML('beforeend', EGG);
+          var w = el.querySelector('.duckwrap'); w.style.transition = 'none'; setTimeout(function () { w.style.transition = ''; }, 1200);
+          setTimeout(function () { el._hatch = false; var e = el.querySelector('.egg'); if (e) e.remove(); el.classList.remove('hatch'); }, 1200);
+        }
+      });
+      S.hatch = null;
+      lastSig = sig;
+    }
+    list.forEach(function (f) { updateCard(els[f.id], f, now); });
+    status(now);
+  }
+  function status(now) {
+    var dot = $('#dot'), t = $('#fresh'), banner = [];
+    var age = S.fetchedAt ? Math.round((Date.now() - S.fetchedAt) / 1000) : null;
+    dot.className = 'dot';
+    if (S.err && !S.feed) { dot.classList.add('off'); t.textContent = 'Pas de réseau, on patauge !'; }
+    else if (S.err) { dot.classList.add('off'); t.textContent = 'Pas de réseau, on patauge ! · données de il y a ' + age + ' s'; }
+    else if (age == null) { t.textContent = 'On pêche les horaires…'; }
+    else { if (age > 45) dot.classList.add('late'); t.textContent = 'Temps réel · mis à jour il y a ' + age + ' s'; }
+    if (S.feed && S.feed.timestamp && now - S.feed.timestamp > 180) banner.push('Fil Bleu n\'a pas actualisé ses données depuis ' + Math.round((now - S.feed.timestamp) / 60) + ' min.');
+    if (S.feed && S.data && FB.matchRatio(S.feed, S.data) < 0.5) banner.push('La liste des lignes embarquée ne correspond plus au réseau : mets à jour data.json.');
+    var d = new Date(), today = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+    if (S.data && Number(S.data.end) < today) banner.push('Les horaires embarqués sont périmés (fin ' + S.data.end + ').');
+    var b = $('#banner'); b.hidden = !banner.length; b.textContent = banner.join(' ');
+  }
+
+  // ---------- feuille d'ajout / modification ----------
+  var sh = function () { return S.sheet; };
+  function openSheet(mode, fav) {
+    var s = sh(); s.open = true; s.mode = mode;
+    if (mode === 'edit') {
+      s.editId = fav.id; s.step = 4; s.stop = fav.stop; s.stopName = S.stopName[fav.stop] || fav.stop; s.walk = fav.walk || 0; s.group = fav.group;
+      s.dir = S.idx.dir[fav.route + '|' + fav.d]; s.route = s.dir === undefined ? null : S.data.dirs[s.dir].r;
+    } else { s.editId = null; s.step = 1; s.route = s.dir = s.stop = null; s.walk = 0; s.group = S.group; }
+    renderSheet(); $('#scrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden';
+  }
+  function closeSheet() { sh().open = false; $('#scrim').classList.remove('on'); $('#sheet').classList.remove('on'); document.body.style.overflow = ''; }
+
+  function renderSheet() {
+    var s = sh(), body = $('#sheet-body'), title = $('#sheet-title'), back = $('#sheet-back'), D = S.data;
+    back.hidden = s.mode === 'edit' || s.step === 1;
+    if (s.step === 1) {
+      title.textContent = 'Quelle ligne ?';
+      body.innerHTML = '<div class="grid">' + D.routes.map(function (r, i) {
+        return D.dirs.some(function (d) { return d.r === i; }) ? '<button class="rb" data-act="route" data-i="' + i + '">' + badge(r) + '<span class="t">' + esc(r.l) + '</span></button>' : '';
+      }).join('') + '</div>';
+    } else if (s.step === 2) {
+      title.textContent = 'Quelle direction ?';
+      body.innerHTML = D.dirs.map(function (d, i) { return d.r === s.route ? '<button class="choice" data-act="dir" data-i="' + i + '"><b>Vers ' + esc(d.h) + '</b><span>' + esc(route(s.route).l) + '</span></button>' : ''; }).join('');
+    } else if (s.step === 3) {
+      title.textContent = 'Quel arrêt ?';
+      body.innerHTML = '<input type="search" id="q" placeholder="Rechercher un arrêt" autocomplete="off" aria-label="Rechercher un arrêt"><div class="stops" id="stoplist"></div>';
+      fillStops('');
+    } else {
+      var f = { route: route(s.route).id, d: D.dirs[s.dir].d, stop: s.stop };
+      title.textContent = s.mode === 'edit' ? 'Modifier le trajet' : 'Dernière étape';
+      var i = info(f, Date.now() / 1000), prev = '';
+      if (i) {
+        var now = Date.now() / 1000;
+        prev = i.arr.length ? 'Prochains passages : <b>' + i.arr.slice(0, 3).map(function (a) { return mins(a.t - now) + (a.sched ? ' (prévu)' : ''); }).join('</b>, <b>') + '</b>' : 'Aucun passage prévu pour le moment (normal si le service est terminé).';
+      }
+      body.innerHTML =
+        '<div class="recap">' + badge(route(s.route)) + '<div class="meta"><div class="dest">→ ' + esc(D.dirs[s.dir].h) + '</div><div class="stop">' + esc(s.stopName) + '</div></div></div>' +
+        (prev ? '<div class="preview">' + prev + '</div>' : '') +
+        '<div class="field"><span class="l">Temps de marche jusqu\'à l\'arrêt</span><div class="stepper"><button data-act="walk" data-d="-1" aria-label="Moins une minute">−</button><output id="walk">' + (s.walk ? s.walk + ' min' : 'Aucun') + '</output><button data-act="walk" data-d="1" aria-label="Plus une minute">+</button></div>' +
+        '<span class="hint">Facultatif. L\'appli te dit quand partir et ignore les passages que tu ne peux plus attraper.</span></div>' +
+        '<div class="field"><span class="l">Départ depuis</span><div class="seg"><button data-act="setgroup" data-g="home" aria-selected="' + (s.group === 'home') + '">Maison</button><button data-act="setgroup" data-g="work" aria-selected="' + (s.group === 'work') + '">Travail</button></div></div>' +
+        '<button class="primary" data-act="save">' + (s.mode === 'edit' ? 'Enregistrer' : 'Ajouter') + '</button>' +
+        (s.mode === 'edit' ? '<button class="danger" data-act="del">Supprimer ce trajet</button>' : '');
+    }
+    body.scrollTop = 0;
+  }
+  function fillStops(q) {
+    var s = sh(), d = S.data.dirs[s.dir], nq = norm(q.trim()), out = '';
+    d.s.forEach(function (si, n) {
+      var name = S.data.stops[si][1];
+      if (!nq || norm(name).indexOf(nq) >= 0) out += '<button data-act="stop" data-si="' + si + '"><i>' + (n + 1) + '</i><span>' + esc(name) + '</span></button>';
+    });
+    $('#stoplist').innerHTML = out || '<p class="hint">Aucun arrêt ne correspond.</p>';
+  }
+
+  function save() {
+    var s = sh(), D = S.data;
+    var f = { id: s.editId || String(Date.now()), route: route(s.route).id, d: D.dirs[s.dir].d, stop: s.stop, walk: s.walk, group: s.group };
+    if (s.mode === 'add' && S.favs.some(function (x) { return x.route === f.route && x.d === f.d && x.stop === f.stop && x.group === f.group; })) { toast('Ce trajet existe déjà.'); return; }
+    if (s.mode === 'edit') S.favs = S.favs.map(function (x) { return x.id === f.id ? f : x; }); else S.favs.push(f);
+    store.set('fb.favs', S.favs); S.group = f.group; if (s.mode === 'add') { S.hatch = f.id; toast('Trajet ajouté à la mare !'); } closeSheet(); render();
+  }
+  function del() {
+    var id = sh().editId, old = S.favs.slice();
+    var el = els[id];
+    function done() {
+      S.favs = S.favs.filter(function (x) { return x.id !== id; }); store.set('fb.favs', S.favs); render();
+      toast('Trajet supprimé. Bonne migration !', function () { S.favs = old; store.set('fb.favs', old); render(); });
+    }
+    closeSheet();
+    if (el && !REDUCED) { el._fly = true; el.classList.add('fly'); setTimeout(done, 450); } else done();
+  }
+  function toast(msg, undo) {
+    S.undo = undo || null; $('#toast-msg').textContent = msg; $('#toast-btn').hidden = !undo; $('#toast').classList.add('on');
+    clearTimeout(S.toastTimer); S.toastTimer = setTimeout(function () { $('#toast').classList.remove('on'); }, 5000);
+  }
+
+  // ---------- coin-coin (synthétisé, uniquement quand tu touches le canard) ----------
+  var audio = null;
+  function quackPose() {
+    document.querySelectorAll('.icon-btn .f-main, .hello .big .f-main').forEach(function (u) {
+      u.setAttribute('href', '#d-coincoin'); clearTimeout(u._t); u._t = setTimeout(function () { u.setAttribute('href', '#d-seul'); }, 1000);
+    });
+  }
+  function quack() {
+    quackPose();
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+      audio = audio || new AC(); if (audio.state === 'suspended') audio.resume();
+      var t = audio.currentTime;
+      [0, 0.2].forEach(function (d, k) {
+        var o = audio.createOscillator(), g = audio.createGain(), f = audio.createBiquadFilter();
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(k ? 470 : 540, t + d); o.frequency.exponentialRampToValueAtTime(290, t + d + 0.13);
+        f.type = 'bandpass'; f.frequency.value = 1100; f.Q.value = 1.6;
+        g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.45, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.15);
+        o.connect(f); f.connect(g); g.connect(audio.destination); o.start(t + d); o.stop(t + d + 0.17);
+      });
+    } catch (e) {}
+  }
+
+  // ---------- phrases secrètes et Grand Coinducteur (5 touches en 3 s) ----------
+  var taps = [];
+  function tapDuck() {
+    var t = Date.now(); taps = taps.filter(function (x) { return t - x < 3000; }); taps.push(t);
+    if (taps.length < 5) return false;
+    taps = []; S.cond = true; document.body.classList.add('conducteur');
+    toast('Terminus : tout le monde descend dans la mare !');
+    if (!REDUCED) { var d = document.createElement('div'); d.id = 'tram'; d.innerHTML = TRAM; document.body.appendChild(d); setTimeout(function () { d.remove(); }, 3600); }
+    return true;
+  }
+  function whisper() { toast(PHRASES[Math.floor(Math.random() * PHRASES.length)]); }
+
+  // ---------- événements ----------
+  document.addEventListener('click', function (ev) {
+    var el = ev.target.closest('[data-act]'); if (!el) return;
+    var a = el.dataset.act, s = sh();
+    if (S.cond && a !== 'quack' && a !== 'refresh') { S.cond = false; document.body.classList.remove('conducteur'); }
+    if (a === 'group') { S.group = el.dataset.g; render(); }
+    else if (a === 'refresh') { quack(); if (!tapDuck() && Math.random() < 0.25) whisper(); refresh(); }
+    else if (a === 'quack') { quack(); if (!tapDuck()) whisper(); }
+    else if (a === 'add') openSheet('add');
+    else if (a === 'edit') openSheet('edit', S.favs.filter(function (f) { return f.id === el.dataset.id; })[0]);
+    else if (a === 'close') closeSheet();
+    else if (a === 'back') { s.step = Math.max(1, s.step - 1); renderSheet(); }
+    else if (a === 'route') { s.route = Number(el.dataset.i); s.step = 2; renderSheet(); }
+    else if (a === 'dir') { s.dir = Number(el.dataset.i); s.step = 3; renderSheet(); }
+    else if (a === 'stop') { var si = Number(el.dataset.si); s.stop = S.data.stops[si][0]; s.stopName = S.data.stops[si][1]; s.step = 4; renderSheet(); }
+    else if (a === 'walk') { s.walk = Math.max(0, Math.min(30, s.walk + Number(el.dataset.d))); $('#walk').textContent = s.walk ? s.walk + ' min' : 'Aucun'; }
+    else if (a === 'setgroup') { s.group = el.dataset.g; renderSheet(); }
+    else if (a === 'save') save();
+    else if (a === 'del') del();
+    else if (a === 'undo') { if (S.undo) S.undo(); S.undo = null; $('#toast').classList.remove('on'); }
+  });
+  document.addEventListener('input', function (ev) { if (ev.target.id === 'q') fillStops(ev.target.value); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && sh().open) closeSheet(); });
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { refresh(); render(); } });
+  window.addEventListener('online', refresh);
+
+  // ---------- démarrage ----------
+  render();
+  loadData().then(function () { render(); return refresh(); }).catch(function (e) {
+    $('#banner').hidden = false; $('#banner').textContent = 'Impossible de charger data.json (' + e.message + ').';
+  });
+  setInterval(render, 1000);
+  setInterval(function () { if (document.visibilityState === 'visible') refresh(); }, REFRESH_MS);
+  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js').catch(function () {}); } catch (e) {} }
+  window.__FB = S; // pratique pour le débogage
+})();
