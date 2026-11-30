@@ -322,15 +322,24 @@
 
   // ---------- phrases secrètes et Grand Coinducteur (5 touches en 3 s) ----------
   var taps = [];
-  function tapDuck() {
+  function tapDuck(el) {
     var t = Date.now(); taps = taps.filter(function (x) { return t - x < 3000; }); taps.push(t);
     if (taps.length < 5) return false;
     taps = []; S.cond = true; document.body.classList.add('conducteur');
-    toast('Terminus : tout le monde descend dans la mare !');
+    say(el, 'Terminus : tout le monde descend dans la mare !');
     if (!REDUCED) { var d = document.createElement('div'); d.id = 'tram'; d.innerHTML = TRAM; document.body.appendChild(d); document.body.classList.add('tramming'); setTimeout(function () { d.remove(); document.body.classList.remove('tramming'); }, 3600); }
     return true;
   }
-  function whisper() { toast(PHRASES[Math.floor(Math.random() * PHRASES.length)]); }
+  var sayT = 0;
+  function say(el, msg) {
+    var b = $('#say'); if (!b) { b = document.createElement('div'); b.id = 'say'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
+    var r = el.getBoundingClientRect(); b.textContent = msg; b.className = 'on';
+    var w = Math.min(240, window.innerWidth - 24); b.style.width = 'max-content'; b.style.maxWidth = w + 'px';
+    var bw = b.offsetWidth, left = Math.max(12, Math.min(window.innerWidth - bw - 12, r.left + r.width / 2 - bw / 2));
+    b.style.left = left + 'px'; b.style.top = (r.bottom + 10) + 'px'; b.style.setProperty('--tail', (r.left + r.width / 2 - left) + 'px');
+    clearTimeout(sayT); sayT = setTimeout(function () { b.className = ''; }, 3200);
+  }
+  function whisper(el) { say(el, PHRASES[Math.floor(Math.random() * PHRASES.length)]); }
 
   // ---------- événements ----------
   document.addEventListener('click', function (ev) {
@@ -338,8 +347,8 @@
     var a = el.dataset.act, s = sh();
     if (S.cond && a !== 'quack' && a !== 'refresh') { S.cond = false; document.body.classList.remove('conducteur'); }
     if (a === 'group') { S.group = el.dataset.g; render(); }
-    else if (a === 'refresh') { quack(); if (!tapDuck() && Math.random() < 0.25) whisper(); refresh(true); }
-    else if (a === 'quack') { quack(); if (!tapDuck()) whisper(); }
+    else if (a === 'refresh') { quack(); if (!tapDuck(el) && Math.random() < 0.25) whisper(el); refresh(true); }
+    else if (a === 'quack') { quack(); if (!tapDuck(el)) whisper(el); }
     else if (a === 'add') openSheet('add');
     else if (a === 'edit') openSheet('edit', S.favs.filter(function (f) { return f.id === el.dataset.id; })[0]);
     else if (a === 'close') closeSheet();
