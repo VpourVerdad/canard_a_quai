@@ -1,19 +1,31 @@
 #!/usr/bin/env python3
-"""Génère data.json (lignes, directions, arrêts, correspondance trajets) à partir du GTFS Fil Bleu.
+"""Génère un fichier de données compact (lignes, directions, arrêts, horaires) à partir d'un GTFS (Fil Bleu, Rémi...).
 Usage: python3 build_data.py <dossier_gtfs_decompresse> <sortie.json>"""
 import csv, json, sys, collections, datetime
 src, out = sys.argv[1], sys.argv[2]
 rd = lambda f: csv.DictReader(open(f"{src}/{f}", encoding="utf-8-sig", newline=""))
 
-def hms(s):
-    h, m, sec = (s or "0:0:0").split(":"); return int(h) * 3600 + int(m) * 60 + int(sec)
+import re
+def natural(s): return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s or "")]
 
+def hms(s):
+    if not s: return None
+    h, m, sec = s.split(":"); return int(h) * 3600 + int(m) * 60 + int(sec)
+
+agencies, aidx = [], {}
+for a in sorted(rd("agency.txt"), key=lambda a: natural(a["agency_name"])):
+    aidx[a["agency_id"]] = len(agencies); agencies.append([a["agency_id"], a["agency_name"]])
+raw_routes = list(rd("routes.txt"))
+if len(agencies) > 1:   # réseau régional : tri par agence (département) puis par nom de ligne
+    raw_routes.sort(key=lambda r: (aidx.get(r.get("agency_id"), 99), natural(r["route_short_name"])))
+else:
+    raw_routes.sort(key=lambda r: int(r.get("route_sort_order") or 9999))
 routes, rindex = [], {}
-for r in sorted(rd("routes.txt"), key=lambda r: int(r.get("route_sort_order") or 9999)):
+for r in raw_routes:
     rindex[r["route_id"]] = len(routes)
-    routes.append({"id": r["route_id"], "n": r["route_short_name"], "l": r["route_long_name"],
+    routes.append({"id": r["route_id"], "n": r["route_short_name"] or r["route_long_name"][:4], "l": r["route_long_name"],
                    "c": "#" + (r["route_color"] or "164292"), "tc": "#" + (r["route_text_color"] or "ffffff"),
-                   "t": int(r["route_type"] or 3)})
+                   "t": int(r["route_type"] or 3), "a": aidx.get(r.get("agency_id"), 0)})
 stopname = {s["stop_id"]: s["stop_name"] for s in rd("stops.txt")}
 
 trips = {}
@@ -54,13 +66,15 @@ for dd in dirs:
 
 # correspondance trajet -> (direction, headsign), clé = fin du trip_id (après le dernier '#')
 hs, hidx = [], {}
+for _tid, (_r, _d, _h) in trips.items():
+    if _h not in hidx: hidx[_h] = len(hs); hs.append(_h)
+HF = 1000 if len(hs) < 1000 else 10000   # v = direction * HF + indice du terminus
 tmap, clash = {}, 0
 for tid, (r, d, h) in trips.items():
-    if h not in hidx: hidx[h] = len(hs); hs.append(h)
     key = tid.rsplit("#", 1)[-1]
     val = dindex.get((r, d))
     if val is None: continue
-    v = val * 1000 + hidx[h]
+    v = val * HF + hidx[h]
     if key in tmap and tmap[key] != v: clash += 1
     tmap[key] = v
 # --- horaires théoriques compacts : services, motifs (arrêt + décalage depuis le départ), départs par direction
@@ -81,6 +95,12 @@ sched = collections.defaultdict(list)
 for tid, lst in seqs.items():
     r, d, h = trips[tid]
     if (r, d) not in dindex or tripsvc.get(tid) not in svcidx: continue
+    last = None   # heure manquante : on reprend la précédente (ou la première connue)
+    for i, (sq, sid, a) in enumerate(lst):
+        if a is None: lst[i] = (sq, sid, last)
+        else: last = a
+    first = next((a for _, _, a in lst if a is not None), 0)
+    lst = [(sq, sid, first if a is None else a) for sq, sid, a in lst]
     t0 = lst[0][2]
     flat = []
     for _, sid, a in lst: flat += [sidx[sid], a - t0]
@@ -89,7 +109,7 @@ for tid, lst in seqs.items():
     sched[dindex[(r, d)]].append([svcidx[tripsvc[tid]], t0, pidx[key], hidx[h], tid.rsplit("#", 1)[-1]])
 for k in sched: sched[k].sort(key=lambda x: x[1])
 data = {"built": datetime.date.today().isoformat(), "end": max(c["end_date"] for c in cal),
-        "routes": routes, "dirs": dirs, "stops": stops, "heads": hs, "trips": tmap,
+        "hf": HF, "agencies": agencies, "routes": routes, "dirs": dirs, "stops": stops, "heads": hs, "trips": tmap,
         "svc": svc, "pats": pats, "sched": {str(k): v for k, v in sched.items()}}
 json.dump(data, open(out, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
 print("services", len(svc), "motifs", len(pats), "départs", sum(len(v) for v in sched.values()), "|", "routes", len(routes), "dirs", len(dirs), "stops", len(stops), "heads", len(hs), "trips", len(tmap), "clashes", clash)

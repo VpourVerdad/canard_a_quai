@@ -4,8 +4,8 @@ Application web installable (PWA) avec un colvert qui guette ton bus : tu choisi
 dans combien de temps arrive le prochain bus ou tram, en temps réel (compte à rebours à la seconde).
 Deux onglets, Maison et Travail, pour voir tout ce qui part de là où tu es, d'un coup d'œil.
 
-Toutes les données viennent de l'open data de Fil Bleu (GTFS et GTFS-RT, Licence Ouverte 2.0).
-Aucune clé d'API, aucun serveur : l'application interroge directement le flux de Fil Bleu depuis ton téléphone.
+Deux réseaux, tous deux en open data (GTFS et GTFS-RT) : Fil Bleu (Tours Métropole, Licence Ouverte 2.0) et Rémi (Région Centre-Val de Loire, cars interurbains des départements 18, 28, 36, 37, 41 et 45, licence ODbL 1.0 : `data-remi.json` est une base dérivée, partagée ici sous la même licence).
+Aucune clé d'API, aucun serveur : l'application interroge directement les flux temps réel depuis ton téléphone.
 
 ## Installer sur Android (10 minutes, gratuit)
 
@@ -36,8 +36,8 @@ mais les horaires ne se mettent pas à jour tout seuls (voir plus bas).
 ## Fichiers
 
 - `index.html`, `app.js` : l'interface. `core.js` : décodage du flux temps réel et calcul des passages.
-- `data.json` : lignes, directions, arrêts et horaires prévus, généré par `build_data.py` à partir du GTFS.
-- `.github/workflows/update-data.yml` : régénère `data.json` chaque nuit.
+- `data.json` (Fil Bleu) et `data-remi.json` (Rémi) : lignes, directions, arrêts et horaires prévus, généré par `build_data.py` à partir du GTFS.
+- `.github/workflows/update-data.yml` : régénère les deux fichiers chaque nuit.
 - `sw.js`, `manifest.webmanifest`, icônes : installation et ouverture sans réseau.
 
 ## Mise à jour manuelle des horaires

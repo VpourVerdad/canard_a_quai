@@ -40,7 +40,7 @@
         var e = null;
         fields(buf, v[0], v[1], function (g, u, w) {
           if (g !== 3 || u !== 2) return; // trip_update
-          e = { key: '', cancelled: false, live: false, stops: [] };
+          e = { key: '', cancelled: false, live: false, ts: 0, stops: [] };
           fields(buf, w[0], w[1], function (h, x, y) {
             if (h === 1 && x === 2) { // TripDescriptor
               fields(buf, y[0], y[1], function (i, z, q) {
@@ -49,6 +49,8 @@
               });
             } else if (h === 3 && x === 2) { // VehicleDescriptor présent = véhicule suivi
               e.live = true;
+            } else if (h === 4 && x === 0) { // horodatage de la mise à jour
+              e.ts = y;
             } else if (h === 2 && x === 2) { // StopTimeUpdate
               var s = { id: '', arr: 0, dep: 0, skipped: false };
               fields(buf, y[0], y[1], function (i, z, q) {
@@ -64,6 +66,14 @@
         if (e) out.entities.push(e);
       }
     });
+    // Certains flux (Rémi) publient plusieurs versions d'un même trajet : on garde la plus récente
+    var best = {}, list = [];
+    out.entities.forEach(function (e) {
+      var b = best[e.key];
+      if (!b) { best[e.key] = e; list.push(e); }
+      else if (e.ts > b.ts) { list[list.indexOf(b)] = e; best[e.key] = e; }
+    });
+    out.entities = list;
     return out;
   }
 
@@ -93,20 +103,20 @@
   // Passages à venir d'une direction à un arrêt, triés par heure (secondes epoch).
   // 1) temps réel (flux) ; 2) horaire prévu pour les trajets que le flux ne suit pas encore (sched:true)
   function arrivalsFor(feed, data, idx, dirIdx, stopId, now) {
-    var out = [], seen = {}, n, i;
+    var out = [], seen = {}, n, i, HF = data.hf || 1000;
     if (feed) for (n = 0; n < feed.entities.length; n++) {
       var e = feed.entities[n];
       seen[e.key] = 1;
       if (e.cancelled) continue;
       var v = data.trips[e.key];
-      if (v === undefined || Math.floor(v / 1000) !== dirIdx) continue;
+      if (v === undefined || Math.floor(v / HF) !== dirIdx) continue;
       for (i = 0; i < e.stops.length; i++) {
         var s = e.stops[i];
         if (s.id !== stopId) continue;
         if (s.skipped) break;
         var arr = s.arr || s.dep, dep = s.dep || s.arr;
         if (!arr || dep < now - 15) break; // inconnu ou déjà parti
-        out.push({ t: arr, dep: dep, head: data.heads[v % 1000], sched: false, away: i });
+        out.push({ t: arr, dep: dep, head: data.heads[v % HF], sched: false, away: i });
         break;
       }
     }

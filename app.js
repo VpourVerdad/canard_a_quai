@@ -2,7 +2,10 @@
    Flux temps réel : GTFS-RT trip-updates de Fil Bleu (open data). Tout tourne dans le téléphone. */
 (function () {
   'use strict';
-  var RT_URL = 'https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/trip-updates';
+  var NETS = {
+    fb: { name: 'Fil Bleu', sub: 'Tours Métropole : bus et tram', data: 'data.json', rt: 'https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/trip-updates', every: 0 },
+    remi: { name: 'Rémi', sub: 'Centre-Val de Loire : cars interurbains (18, 28, 36, 37, 41, 45)', data: 'data-remi.json', rt: 'https://api.okina.fr/gateway/cvl/gtfsrt/trip-updates?useoriginalId=true', every: 28000 }
+  };
   var REFRESH_MS = 15000;
 
   var $ = function (s) { return document.querySelector(s); };
@@ -14,45 +17,61 @@
   var norm = function (s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); };
   var hhmm = function (t) { return new Date(t * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
 
+  var sh = function () { return S.sheet; };
   var S = {
-    data: null, idx: null, stopName: {}, feed: null, fetchedAt: 0, err: null, loading: false,
+    nets: {}, loading: false,
     favs: store.get('fb.favs', []), group: 'home',
-    sheet: { open: false, mode: 'add', step: 1, route: null, dir: null, stop: null, stopName: '', walk: 0, group: 'home', editId: null },
+    sheet: { open: false, mode: 'add', step: 0, net: 'fb', rq: '', ag: null, route: null, dir: null, stop: null, stopName: '', walk: 0, group: 'home', editId: null },
     undo: null, toastTimer: 0
   };
   S.group = new Date().getHours() < 14 ? 'home' : 'work'; // matin : départ de la maison, après-midi : du travail
 
-  // ---------- données ----------
-  function loadData() {
-    return fetch('data.json').then(function (r) { if (!r.ok) throw new Error('data.json ' + r.status); return r.json(); }).then(function (d) {
-      S.data = d; S.idx = FB.buildIndex(d);
-      d.stops.forEach(function (s) { S.stopName[s[0]] = s[1]; });
-      var cur = S.favs.filter(function (f) { return f.group === S.group; }).length;
-      if (!cur && S.favs.length) S.group = S.favs[0].group;
-    });
+  // ---------- données (un jeu par réseau, chargé à la demande) ----------
+  Object.keys(NETS).forEach(function (k) { S.nets[k] = { data: null, idx: null, stopName: {}, feed: null, fetchedAt: 0, err: null, loading: false, p: null }; });
+  var N = function (k) { return S.nets[k || 'fb']; };
+  function ensure(k) {
+    var n = N(k);
+    return n.p || (n.p = fetch(NETS[k].data).then(function (r) { if (!r.ok) throw new Error(NETS[k].data + ' ' + r.status); return r.json(); }).then(function (d) {
+      n.data = d; n.idx = FB.buildIndex(d); d.stops.forEach(function (s) { n.stopName[s[0]] = s[1]; });
+    }).catch(function (e) { n.p = null; throw e; }));
   }
-  function refresh() {
+  function used() {
+    var u = {}; S.favs.forEach(function (f) { u[f.net || 'fb'] = 1; });
+    if (sh().open) u[sh().net] = 1;
+    var k = Object.keys(u); return k.length ? k : ['fb'];
+  }
+  function refreshNet(k, force) {
+    var n = N(k);
+    if (n.loading || !n.data) return Promise.resolve();
+    if (!force && n.fetchedAt && Date.now() - n.fetchedAt < NETS[k].every) return Promise.resolve();
+    n.loading = true;
+    var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 12000);
+    return fetch(NETS[k].rt, { cache: 'no-store', signal: ctl.signal })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then(function (b) { n.feed = FB.decodeFeed(new Uint8Array(b)); n.fetchedAt = Date.now(); n.err = null; })
+      .catch(function (e) { n.err = e; })
+      .then(function () { clearTimeout(to); n.loading = false; });
+  }
+  function refresh(force) {
     if (S.loading) return Promise.resolve();
     S.loading = true; $('#refresh').classList.add('spin');
-    var ctl = new AbortController(), to = setTimeout(function () { ctl.abort(); }, 10000);
-    return fetch(RT_URL, { cache: 'no-store', signal: ctl.signal })
-      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-      .then(function (b) { S.feed = FB.decodeFeed(new Uint8Array(b)); S.fetchedAt = Date.now(); S.err = null; })
-      .catch(function (e) { S.err = e; })
-      .then(function () { clearTimeout(to); S.loading = false; setTimeout(function () { $('#refresh').classList.remove('spin'); }, 400); render(); });
+    return Promise.all(used().map(function (k) { return refreshNet(k, force === true); }))
+      .then(function () { S.loading = false; setTimeout(function () { $('#refresh').classList.remove('spin'); }, 400); render(); });
   }
 
   // ---------- calculs ----------
-  function route(i) { return S.data.routes[i]; }
+  function route(i, k) { return N(k || sh().net).data.routes[i]; }
   function badge(r) {
     return '<span class="badge' + (r.t === 0 ? ' tram' : '') + '" style="background:' + esc(r.c) + ';color:' + esc(r.tc) + '">' + esc(r.n) + '</span>';
   }
   function info(f, now) {
-    var di = S.idx.dir[f.route + '|' + f.d];
+    var n = N(f.net);
+    if (!n.data) return 'wait';
+    var di = n.idx.dir[f.route + '|' + f.d];
     if (di === undefined) return null;
-    var d = S.data.dirs[di];
-    var arr = FB.arrivalsFor(S.feed, S.data, S.idx, di, f.stop, now);
-    return { di: di, dir: d, r: route(d.r), arr: arr };
+    var d = n.data.dirs[di];
+    var arr = FB.arrivalsFor(n.feed, n.data, n.idx, di, f.stop, now);
+    return { di: di, dir: d, r: route(d.r, f.net), arr: arr, n: n };
   }
   function eta(s) {
     if (s <= 0) return { html: 'À quai', word: true };
@@ -87,6 +106,11 @@
 
   function updateCard(el, f, now) {
     var i = info(f, now), urgent = false, empty = false;
+    if (i === 'wait') {
+      put(el, 'bdg', '.bdgw', ''); put(el, 'dest', '.dest', NETS[f.net || 'fb'].name); put(el, 'stop', '.stop', 'On pêche les horaires…');
+      put(el, 'eta', '.eta', ''); put(el, 'sub', '.sub', ''); put(el, 'next', '.next', ''); put(el, 'missed', '.missed', '');
+      el.className = 'card empty' + flags(el); el.querySelector('.track').style.display = 'none'; el.querySelector('.next').style.display = 'none'; return;
+    }
     if (!i) {
       put(el, 'bdg', '.bdgw', ''); put(el, 'dest', '.dest', 'Ligne introuvable'); put(el, 'stop', '.stop', 'Ce trajet n\'existe plus dans les données actuelles');
       put(el, 'eta', '.eta', ''); put(el, 'sub', '.sub', ''); put(el, 'next', '.next', ''); put(el, 'missed', '.missed', '');
@@ -96,7 +120,7 @@
     var walkS = (f.walk || 0) * 60, arr = i.arr, pick = 0;
     if (walkS) { pick = arr.findIndex(function (a) { return a.t - now >= walkS - 20; }); if (pick < 0) pick = arr.length; }
     var a = arr[pick];
-    put(el, 'bdg', '.bdgw', badge(i.r)); put(el, 'stop', '.stop', esc(S.stopName[f.stop] || f.stop));
+    put(el, 'bdg', '.bdgw', badge(i.r)); put(el, 'stop', '.stop', esc(i.n.stopName[f.stop] || f.stop));
     put(el, 'dest', '.dest', '→ ' + esc(a && a.head ? a.head : i.dir.h));
     var state = 'sleep', pct = 0.06, bubble = '', etaHtml, word = false, sub, nextHtml = '', missed = '';
     if (!a) {
@@ -115,7 +139,7 @@
       else if (s < 60) { state = 'hop'; bubble = 'Coin-coin !'; pct = 0.94; }
       else { state = 'run'; pct = 0.06 + 0.88 * (1 - Math.min(s, 900) / 900); }
     }
-    if (S.err) { state = 'lost'; bubble = ''; }
+    if (i.n.err) { state = 'lost'; bubble = ''; }
     el.className = 'card' + (urgent ? ' urgent' : '') + (empty ? ' empty' : '') + flags(el);
     put(el, 'eta', '.eta', etaHtml); cls(el, 'etac', '.eta', 'eta' + (word ? ' word' : ''));
     put(el, 'sub', '.sub', sub); put(el, 'next', '.next', nextHtml ? 'Puis ' + nextHtml : '');
@@ -136,7 +160,7 @@
       var t = $('#tab-' + k), n = S.favs.filter(function (f) { return f.group === k; }).length;
       t.setAttribute('aria-selected', String(k === g)); t.querySelector('.count').textContent = n ? '· ' + n : '';
     });
-    var ready = !!S.data;
+    var ready = used().every(function (k) { return !!N(k).data; });
     document.body.classList.toggle('ready', ready);
     if (!ready) { return; }
     var list = S.favs.filter(function (f) { return f.group === g; });
@@ -159,40 +183,61 @@
     status(now);
   }
   function status(now) {
-    var dot = $('#dot'), t = $('#fresh'), banner = [];
-    var age = S.fetchedAt ? Math.round((Date.now() - S.fetchedAt) / 1000) : null;
+    var dot = $('#dot'), t = $('#fresh'), banner = [], ks = used(), many = ks.length > 1;
+    var errs = ks.filter(function (k) { return N(k).err; }), got = ks.filter(function (k) { return N(k).fetchedAt; });
+    var age = got.length ? Math.round((Date.now() - Math.min.apply(null, got.map(function (k) { return N(k).fetchedAt; }))) / 1000) : null;
     dot.className = 'dot';
-    if (S.err && !S.feed) { dot.classList.add('off'); t.textContent = 'Pas de réseau, on patauge !'; }
-    else if (S.err) { dot.classList.add('off'); t.textContent = 'Pas de réseau, on patauge ! · données de il y a ' + age + ' s'; }
+    if (errs.length && !got.length) { dot.classList.add('off'); t.textContent = 'Pas de réseau, on patauge !'; }
+    else if (errs.length) { dot.classList.add('off'); t.textContent = (many ? errs.map(function (k) { return NETS[k].name; }).join(', ') + ' : ' : '') + 'pas de réseau, on patauge ! · données de il y a ' + age + ' s'; }
     else if (age == null) { t.textContent = 'On pêche les horaires…'; }
-    else { if (age > 45) dot.classList.add('late'); t.textContent = 'Temps réel · mis à jour il y a ' + age + ' s'; }
-    if (S.feed && S.feed.timestamp && now - S.feed.timestamp > 180) banner.push('Fil Bleu n\'a pas actualisé ses données depuis ' + Math.round((now - S.feed.timestamp) / 60) + ' min.');
-    if (S.feed && S.data && FB.matchRatio(S.feed, S.data) < 0.5) banner.push('La liste des lignes embarquée ne correspond plus au réseau : mets à jour data.json.');
+    else { if (age > 60) dot.classList.add('late'); t.textContent = 'Temps réel · mis à jour il y a ' + age + ' s'; }
     var d = new Date(), today = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-    if (S.data && Number(S.data.end) < today) banner.push('Les horaires embarqués sont périmés (fin ' + S.data.end + ').');
+    ks.forEach(function (k) {
+      var n = N(k), nm = NETS[k].name;
+      if (n.feed && n.feed.timestamp && now - n.feed.timestamp > 180) banner.push(nm + ' n\'a pas actualisé ses données depuis ' + Math.round((now - n.feed.timestamp) / 60) + ' min.');
+      if (n.feed && n.data && FB.matchRatio(n.feed, n.data) < 0.5) banner.push(nm + ' : la liste des lignes embarquée ne correspond plus au réseau (mise à jour des données en attente).');
+      if (n.data && Number(n.data.end) < today) banner.push(nm + ' : les horaires embarqués sont périmés (fin ' + n.data.end + ').');
+    });
     var b = $('#banner'); b.hidden = !banner.length; b.textContent = banner.join(' ');
   }
 
   // ---------- feuille d'ajout / modification ----------
-  var sh = function () { return S.sheet; };
   function openSheet(mode, fav) {
     var s = sh(); s.open = true; s.mode = mode;
     if (mode === 'edit') {
-      s.editId = fav.id; s.step = 4; s.stop = fav.stop; s.stopName = S.stopName[fav.stop] || fav.stop; s.walk = fav.walk || 0; s.group = fav.group;
-      s.dir = S.idx.dir[fav.route + '|' + fav.d]; s.route = s.dir === undefined ? null : S.data.dirs[s.dir].r;
-    } else { s.editId = null; s.step = 1; s.route = s.dir = s.stop = null; s.walk = 0; s.group = S.group; }
+      var n = N(fav.net); s.net = fav.net || 'fb';
+      s.editId = fav.id; s.step = 4; s.stop = fav.stop; s.stopName = n.stopName[fav.stop] || fav.stop; s.walk = fav.walk || 0; s.group = fav.group;
+      s.dir = n.idx.dir[fav.route + '|' + fav.d]; s.route = s.dir === undefined ? null : n.data.dirs[s.dir].r;
+    } else { s.editId = null; s.step = 0; s.net = 'fb'; s.rq = ''; s.ag = null; s.route = s.dir = s.stop = null; s.walk = 0; s.group = S.group; }
     renderSheet(); $('#scrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden';
   }
   function closeSheet() { sh().open = false; $('#scrim').classList.remove('on'); $('#sheet').classList.remove('on'); document.body.style.overflow = ''; }
 
   function renderSheet() {
-    var s = sh(), body = $('#sheet-body'), title = $('#sheet-title'), back = $('#sheet-back'), D = S.data;
-    back.hidden = s.mode === 'edit' || s.step === 1;
-    if (s.step === 1) {
+    var s = sh(), body = $('#sheet-body'), title = $('#sheet-title'), back = $('#sheet-back'), D = N(s.net).data;
+    back.hidden = s.mode === 'edit' || s.step === 0;
+    if (s.step === 0) {
+      title.textContent = 'Quel réseau ?';
+      body.innerHTML = Object.keys(NETS).map(function (k) { return '<button class="choice" data-act="net" data-k="' + k + '"><b>' + esc(NETS[k].name) + '</b><span>' + esc(NETS[k].sub) + '</span></button>'; }).join('');
+      return;
+    }
+    if (!D) {
+      title.textContent = NETS[s.net].name;
+      body.innerHTML = '<p class="hint">On pêche les horaires…</p>';
+      ensure(s.net).then(function () { if (sh().open) renderSheet(); refresh(); }).catch(function () { body.innerHTML = '<p class="hint">Impossible de charger les horaires de ' + esc(NETS[s.net].name) + '. Vérifie ta connexion.</p>'; });
+      return;
+    }
+    if (s.step === 1 && s.net === 'fb') {
       title.textContent = 'Quelle ligne ?';
       body.innerHTML = '<div class="grid">' + D.routes.map(function (r, i) {
         return D.dirs.some(function (d) { return d.r === i; }) ? '<button class="rb" data-act="route" data-i="' + i + '">' + badge(r) + '<span class="t">' + esc(r.l) + '</span></button>' : '';
       }).join('') + '</div>';
+    } else if (s.step === 1) {
+      title.textContent = 'Quelle ligne ?';
+      body.innerHTML = '<input type="search" id="rq" placeholder="Numéro, ville, destination…" autocomplete="off" aria-label="Rechercher une ligne" value="' + esc(s.rq) + '">' +
+        '<div class="chips"><button data-act="ag" data-a="" aria-pressed="' + (s.ag === null) + '">Tous</button>' + (D.agencies || []).map(function (g, i) { return '<button data-act="ag" data-a="' + i + '" aria-pressed="' + (s.ag === i) + '">' + esc(g[1].replace('Rémi ', '')) + '</button>'; }).join('') + '</div>' +
+        '<div class="stops" id="routelist"></div>';
+      fillRoutes();
     } else if (s.step === 2) {
       title.textContent = 'Quelle direction ?';
       body.innerHTML = D.dirs.map(function (d, i) { return d.r === s.route ? '<button class="choice" data-act="dir" data-i="' + i + '"><b>Vers ' + esc(d.h) + '</b><span>' + esc(route(s.route).l) + '</span></button>' : ''; }).join('');
@@ -201,7 +246,7 @@
       body.innerHTML = '<input type="search" id="q" placeholder="Rechercher un arrêt" autocomplete="off" aria-label="Rechercher un arrêt"><div class="stops" id="stoplist"></div>';
       fillStops('');
     } else {
-      var f = { route: route(s.route).id, d: D.dirs[s.dir].d, stop: s.stop };
+      var f = { net: s.net, route: route(s.route).id, d: D.dirs[s.dir].d, stop: s.stop };
       title.textContent = s.mode === 'edit' ? 'Modifier le trajet' : 'Dernière étape';
       var i = info(f, Date.now() / 1000), prev = '';
       if (i) {
@@ -219,19 +264,29 @@
     }
     body.scrollTop = 0;
   }
+  function fillRoutes() {
+    var s = sh(), D = N(s.net).data, nq = norm(s.rq.trim()), out = '';
+    D.routes.forEach(function (r, i) {
+      if (!D.dirs.some(function (d) { return d.r === i; })) return;
+      if (s.ag !== null && r.a !== s.ag) return;
+      if (nq && norm(r.n + ' ' + r.l).indexOf(nq) < 0) return;
+      out += '<button data-act="route" data-i="' + i + '" class="rrow">' + badge(r) + '<span>' + esc(r.l) + '</span></button>';
+    });
+    $('#routelist').innerHTML = out || '<p class="hint">Aucune ligne ne correspond.</p>';
+  }
   function fillStops(q) {
-    var s = sh(), d = S.data.dirs[s.dir], nq = norm(q.trim()), out = '';
+    var s = sh(), D = N(s.net).data, d = D.dirs[s.dir], nq = norm(q.trim()), out = '';
     d.s.forEach(function (si, n) {
-      var name = S.data.stops[si][1];
+      var name = D.stops[si][1];
       if (!nq || norm(name).indexOf(nq) >= 0) out += '<button data-act="stop" data-si="' + si + '"><i>' + (n + 1) + '</i><span>' + esc(name) + '</span></button>';
     });
     $('#stoplist').innerHTML = out || '<p class="hint">Aucun arrêt ne correspond.</p>';
   }
 
   function save() {
-    var s = sh(), D = S.data;
-    var f = { id: s.editId || String(Date.now()), route: route(s.route).id, d: D.dirs[s.dir].d, stop: s.stop, walk: s.walk, group: s.group };
-    if (s.mode === 'add' && S.favs.some(function (x) { return x.route === f.route && x.d === f.d && x.stop === f.stop && x.group === f.group; })) { toast('Ce trajet existe déjà.'); return; }
+    var s = sh(), D = N(s.net).data;
+    var f = { id: s.editId || String(Date.now()), net: s.net, route: route(s.route).id, d: D.dirs[s.dir].d, stop: s.stop, walk: s.walk, group: s.group };
+    if (s.mode === 'add' && S.favs.some(function (x) { return (x.net || 'fb') === f.net && x.route === f.route && x.d === f.d && x.stop === f.stop && x.group === f.group; })) { toast('Ce trajet existe déjà.'); return; }
     if (s.mode === 'edit') S.favs = S.favs.map(function (x) { return x.id === f.id ? f : x; }); else S.favs.push(f);
     store.set('fb.favs', S.favs); S.group = f.group; if (s.mode === 'add') { S.hatch = f.id; toast('Trajet ajouté à la mare !'); } closeSheet(); render();
   }
@@ -291,30 +346,36 @@
     var a = el.dataset.act, s = sh();
     if (S.cond && a !== 'quack' && a !== 'refresh') { S.cond = false; document.body.classList.remove('conducteur'); }
     if (a === 'group') { S.group = el.dataset.g; render(); }
-    else if (a === 'refresh') { quack(); if (!tapDuck() && Math.random() < 0.25) whisper(); refresh(); }
+    else if (a === 'refresh') { quack(); if (!tapDuck() && Math.random() < 0.25) whisper(); refresh(true); }
     else if (a === 'quack') { quack(); if (!tapDuck()) whisper(); }
     else if (a === 'add') openSheet('add');
     else if (a === 'edit') openSheet('edit', S.favs.filter(function (f) { return f.id === el.dataset.id; })[0]);
     else if (a === 'close') closeSheet();
-    else if (a === 'back') { s.step = Math.max(1, s.step - 1); renderSheet(); }
+    else if (a === 'net') { s.net = el.dataset.k; s.step = 1; s.rq = ''; s.ag = null; renderSheet(); }
+    else if (a === 'ag') { s.ag = el.dataset.a === '' ? null : Number(el.dataset.a); renderSheet(); }
+    else if (a === 'back') { s.step = Math.max(0, s.step - 1); renderSheet(); }
     else if (a === 'route') { s.route = Number(el.dataset.i); s.step = 2; renderSheet(); }
     else if (a === 'dir') { s.dir = Number(el.dataset.i); s.step = 3; renderSheet(); }
-    else if (a === 'stop') { var si = Number(el.dataset.si); s.stop = S.data.stops[si][0]; s.stopName = S.data.stops[si][1]; s.step = 4; renderSheet(); }
+    else if (a === 'stop') { var si = Number(el.dataset.si); var D = N(s.net).data; s.stop = D.stops[si][0]; s.stopName = D.stops[si][1]; s.step = 4; renderSheet(); }
     else if (a === 'walk') { s.walk = Math.max(0, Math.min(30, s.walk + Number(el.dataset.d))); $('#walk').textContent = s.walk ? s.walk + ' min' : 'Aucun'; }
     else if (a === 'setgroup') { s.group = el.dataset.g; renderSheet(); }
     else if (a === 'save') save();
     else if (a === 'del') del();
     else if (a === 'undo') { if (S.undo) S.undo(); S.undo = null; $('#toast').classList.remove('on'); }
   });
-  document.addEventListener('input', function (ev) { if (ev.target.id === 'q') fillStops(ev.target.value); });
+  document.addEventListener('input', function (ev) { if (ev.target.id === 'q') fillStops(ev.target.value); if (ev.target.id === 'rq') { sh().rq = ev.target.value; fillRoutes(); } });
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && sh().open) closeSheet(); });
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') { refresh(); render(); } });
   window.addEventListener('online', refresh);
 
   // ---------- démarrage ----------
   render();
-  loadData().then(function () { render(); return refresh(); }).catch(function (e) {
-    $('#banner').hidden = false; $('#banner').textContent = 'Impossible de charger data.json (' + e.message + ').';
+  Promise.all(used().map(ensure)).then(function () {
+    var cur = S.favs.filter(function (f) { return f.group === S.group; }).length;
+    if (!cur && S.favs.length) S.group = S.favs[0].group;
+    render(); return refresh(true);
+  }).catch(function (e) {
+    $('#banner').hidden = false; $('#banner').textContent = 'Impossible de charger les horaires (' + e.message + ').';
   });
   setInterval(render, 1000);
   setInterval(function () { if (document.visibilityState === 'visible') refresh(); }, REFRESH_MS);

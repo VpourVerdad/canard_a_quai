@@ -1,5 +1,5 @@
 name: Mettre à jour les horaires
-# Chaque nuit, télécharge le GTFS de Fil Bleu et régénère data.json. Fil Bleu change régulièrement
+# Chaque nuit, télécharge les GTFS de Fil Bleu et de Rémi et régénère data.json / data-remi.json. Fil Bleu change régulièrement
 # ses identifiants de trajets : sans cette mise à jour, l'appli finirait par ne plus reconnaître les bus.
 on:
   schedule:
@@ -15,16 +15,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Générer data.json
+      - name: Générer data.json (Fil Bleu)
         run: |
           curl -fsSL -o gtfs.zip "https://data.tours-metropole.fr/api/v2/catalog/datasets/horaires-temps-reel-gtfsrt-reseau-filbleu-tmvl/alternative_exports/filbleu_gtfszip"
           mkdir gtfs && unzip -q gtfs.zip -d gtfs
           python3 build_data.py gtfs data.json.new
           mv data.json.new data.json
           rm -rf gtfs gtfs.zip
+      - name: Générer data-remi.json (Rémi, Région Centre-Val de Loire)
+        run: |
+          curl -fsSL -o remi.zip "https://fr.ftp.opendatasoft.com/centrevaldeloire/OKINAGTFS/GTFS_AO/REMI.zip"
+          mkdir gtfs-remi && unzip -q remi.zip -d gtfs-remi
+          python3 build_data.py gtfs-remi data-remi.json.new
+          mv data-remi.json.new data-remi.json
+          rm -rf gtfs-remi remi.zip
       - name: Publier si changé
         run: |
           git config user.name "mise-a-jour-horaires"
           git config user.email "actions@users.noreply.github.com"
-          git add data.json
-          git diff --cached --quiet || (git commit -m "Mise à jour des horaires Fil Bleu" && git push)
+          git add data.json data-remi.json
+          git diff --cached --quiet || (git commit -m "Mise à jour des horaires (Fil Bleu, Rémi)" && git push)
