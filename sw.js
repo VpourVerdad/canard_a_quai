@@ -1,5 +1,5 @@
 /* Service worker : l'application s'ouvre même sans réseau (le temps réel, lui, exige du réseau). */
-const CACHE = 'cdp-v3';
+const CACHE = 'cdp-v4';
 const SHELL = ['./', 'index.html', 'core.js', 'gustave.js', 'weather.js', 'app.js', 'data.json', 'data-remi.json', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'assets/mare.svg', 'assets/coin.mp3',
   'fonts/balsamiq-sans-latin-700-normal.woff2', 'fonts/nunito-sans-latin-400-normal.woff2', 'fonts/nunito-sans-latin-700-normal.woff2', 'fonts/nunito-sans-latin-ext-400-normal.woff2', 'fonts/nunito-sans-latin-ext-700-normal.woff2', 'gustave/logo.webp',
   'ui/nav-accueil-normal.svg', 'ui/nav-accueil-actif.svg', 'ui/nav-bus-normal.svg', 'ui/nav-bus-actif.svg', 'ui/nav-meteo-normal.svg', 'ui/nav-meteo-actif.svg', 'ui/motif-mare.svg', 'ui/panneau-arret.webp', 'ui/scene-mare-matin.webp', 'ui/vide-aucun-trajet.webp', 'ui/vide-pas-de-reseau.webp', 'ui/vide-service-termine.webp'];

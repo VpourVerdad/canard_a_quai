@@ -2,8 +2,8 @@
 (function () {
   'use strict';
   var NETS = {
-    fb: { name: 'Fil Bleu', sub: 'Tours Métropole : bus et tram', data: 'data.json', rt: 'https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/trip-updates', every: 0 },
-    remi: { name: 'Rémi', sub: 'Centre-Val de Loire : cars interurbains (18, 28, 36, 37, 41, 45)', data: 'data-remi.json', rt: 'https://api.okina.fr/gateway/cvl/gtfsrt/trip-updates?useoriginalId=true', every: 28000 }
+    fb: { name: 'Fil Bleu', sub: 'Tours Métropole : bus et tram', data: 'data.json', rt: 'https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/trip-updates', al: 'https://data.filbleu.fr/ws-tr/gtfs-rt/opendata/service-alerts', every: 0 },
+    remi: { name: 'Rémi', sub: 'Centre-Val de Loire : cars interurbains (18, 28, 36, 37, 41, 45)', data: 'data-remi.json', rt: 'https://api.okina.fr/gateway/cvl/gtfsrt/trip-updates?useoriginalId=true', al: 'https://api.okina.fr/gateway/cvl/gtfsrt/alerts?useoriginalId=true', every: 28000 }
   };
   var REFRESH_MS = 15000;
 
@@ -27,7 +27,7 @@
   S.group = new Date().getHours() < 14 ? 'home' : 'work'; // matin : départ de la maison, après-midi : du travail
 
   // ---------- données (un jeu par réseau, chargé à la demande) ----------
-  Object.keys(NETS).forEach(function (k) { S.nets[k] = { data: null, idx: null, stopName: {}, feed: null, fetchedAt: 0, err: null, loading: false, p: null }; });
+  Object.keys(NETS).forEach(function (k) { S.nets[k] = { data: null, idx: null, stopName: {}, feed: null, fetchedAt: 0, err: null, loading: false, p: null, alerts: [], alertsAt: 0 }; });
   var N = function (k) { return S.nets[k || 'fb']; };
   function ensure(k) {
     var n = N(k);
@@ -37,7 +37,7 @@
   }
   function used() {
     var u = {}; S.favs.forEach(function (f) { u[f.net || 'fb'] = 1; });
-    if (sh().open && sh().mode !== 'wset') u[sh().net] = 1;
+    if (sh().open && sh().mode === 'add' || sh().open && sh().mode === 'edit') u[sh().net] = 1;
     var k = Object.keys(u); return k.length ? k : ['fb'];
   }
   function refreshNet(k, force) {
@@ -52,10 +52,16 @@
       .catch(function (e) { n.err = e; })
       .then(function () { clearTimeout(to); n.loading = false; });
   }
+  function loadAlerts(k) {
+    var n = N(k); if (!n.data || Date.now() - n.alertsAt < 240000) return Promise.resolve();
+    n.alertsAt = Date.now();
+    return fetch(NETS[k].al, { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then(function (b) { n.alerts = FB.decodeAlerts(new Uint8Array(b)); }).catch(function () { n.alertsAt = Date.now() - 180000; });
+  }
   function refresh(force) {
     if (S.loading) return Promise.resolve();
     S.loading = true; $('#refresh').classList.add('spin');
-    return Promise.all(used().map(function (k) { return refreshNet(k, force === true); }))
+    return Promise.all(used().map(function (k) { loadAlerts(k); return refreshNet(k, force === true); }))
       .then(function () { S.loading = false; setTimeout(function () { $('#refresh').classList.remove('spin'); }, 400); render(); });
   }
 
@@ -88,7 +94,7 @@
   var TEMPLATE = '<div class="top"><span class="bdgw"></span><div class="meta"><div class="dest"></div><div class="stop"></div></div><button class="more" data-act="edit" aria-label="Modifier ce trajet">⋯</button></div>' +
     '<div class="main"><div class="eta"></div><div class="sub"></div></div>' +
     '<div class="track" aria-hidden="true"><div class="lane"><span class="duckwrap sleep"><span class="bubble"></span><span class="gslot"></span></span></div>' + FLAG + '</div>' +
-    '<div class="next"></div><div class="missed"></div>';
+    '<div class="next"></div><div class="missed"></div><button class="alertline" data-act="alert" hidden></button>';
   var REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   var EGG = '<span class="egg"><svg viewBox="0 0 60 70" aria-hidden="true"><g class="b"><path d="M6 40 16 34 24 42 32 33 40 42 48 34 54 40C54 58 44 68 30 68 16 68 6 58 6 40Z" fill="#fff5e0" stroke="#d9c9a8" stroke-width="2"/></g><g class="t"><path d="M30 4C14 4 6 28 6 40L16 34 24 42 32 33 40 42 48 34 54 40C54 28 46 4 30 4Z" fill="#fff5e0" stroke="#d9c9a8" stroke-width="2"/></g></svg></span>';
   var TRAM = '<svg viewBox="0 0 96 43" aria-hidden="true"><path d="M2 32Q10 38 20 32T40 32T60 32T80 32T94 32V40H2Z" fill="#164292" opacity=".35"/><rect x="10" y="10" width="76" height="22" rx="7" fill="#164292"/><rect x="16" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="32" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="48" y="15" width="12" height="9" rx="2" fill="#fff"/><rect x="64" y="15" width="16" height="9" rx="2" fill="#fff"/><path d="M42 10 50 2H62" stroke="#24313D" stroke-width="2" fill="none" stroke-linecap="round"/></svg>';
@@ -144,6 +150,8 @@
     put(el, 'eta', '.eta', etaHtml); cls(el, 'etac', '.eta', 'eta' + (word ? ' word' : ''));
     put(el, 'sub', '.sub', sub); put(el, 'next', '.next', nextHtml ? 'Puis ' + nextHtml : '');
     el.querySelector('.next').style.display = nextHtml ? '' : 'none'; put(el, 'missed', '.missed', esc(missed));
+    var als = alertsOf(f, now), ab = el.querySelector('.alertline');
+    ab.hidden = !als.length; if (als.length) { ab.dataset.id = f.id; var t = '⚠ ' + esc(alertText(als[0])) + (als.length > 1 ? ' (+' + (als.length - 1) + ')' : ''); if (ab._h !== t) { ab._h = t; ab.innerHTML = t; } }
     var dw = el.querySelector('.duckwrap'), bb = el.querySelector('.bubble');
     GUS.set(dw.querySelector('.gslot'), POSE[state]);
     cls(el, 'dw', '.duckwrap', 'duckwrap ' + state); dw.style.left = (pct * 100).toFixed(1) + '%';
@@ -199,6 +207,15 @@
   }
 
   // ---------- prochain départ ----------
+  var EFFECT = { 1: 'Service interrompu', 2: 'Service réduit', 3: 'Retards importants', 4: 'Déviation', 6: 'Service modifié', 9: 'Arrêt déplacé' };
+  var clean = function (s) { return String(s || '').replace(/Ouverture dans un nouvel onglet/g, '').replace(/\s+/g, ' ').trim(); };
+  function alertText(al) { var h = clean(al.header), d = clean(al.desc); return h && d && d.indexOf(h) < 0 ? h + ' : ' + d : (d || h); }
+  function alertsOf(f, now) { return FB.alertsFor(N(f.net).alerts, f.route, f.stop, now); }
+  function allAlerts(now) {
+    var out = [], seen = {};
+    S.favs.forEach(function (f) { alertsOf(f, now).forEach(function (al) { var k = (f.net || 'fb') + al.id; if (!seen[k]) { seen[k] = 1; out.push({ al: al, net: f.net || 'fb', f: f }); } }); });
+    return out;
+  }
   function nextFor(f, now) {
     var i = info(f, now); if (!i || i === 'wait') return null;
     var walkS = (f.walk || 0) * 60, arr = i.arr, pick = 0;
@@ -217,6 +234,8 @@
   function renderHome(now) {
     var res = wxRes(now), fo = focal(now), ks = used(), netErr = ks.some(function (k) { return N(k).err && !N(k).feed; });
     var ctx = {}, d = new Date(now * 1000), hr = d.getHours() + d.getMinutes() / 60, pre = res && !res.isToday ? res.label + ' : ' : '';
+    var AL = allAlerts(now);
+    if (AL.length) ctx.alert = esc(alertText(AL[0].al).slice(0, 140)) + (AL.length > 1 ? ' (et ' + (AL.length - 1) + ' autre' + (AL.length > 2 ? 's' : '') + ')' : '') + '.';
     if (netErr) ctx.net = 'Pas de réseau : les horaires affichés peuvent être anciens.';
     if (fo && (fo.walkS ? fo.leave <= 60 : fo.s <= 120)) ctx.leave = fo.leave <= 0 && fo.walkS ? 'File maintenant : ton ' + esc(fo.i.r.n) + ' arrive dans ' + mins(fo.s) + '.' : 'Ton ' + esc(fo.i.r.n) + ' arrive dans ' + mins(fo.s) + '.';
     if (fo && !ctx.leave && fo.s > 0 && (fo.walkS ? fo.leave : fo.s) <= 600) ctx.soon = 'Ton ' + esc(fo.i.r.n) + ' passe dans ' + mins(fo.s) + (fo.walkS ? ' : pars dans ' + mins(Math.max(fo.leave, 0)) : '') + '.';
@@ -236,7 +255,7 @@
     var al = [];
     if (res) res.alerts.forEach(function (x) { if (x.kind !== 'nuit' || !ctx.night) al.push(x); });
     var al2 = res ? res.alerts : [];
-    setHtml($('#alerts-home'), (netErr ? '<img class="scene" src="ui/vide-pas-de-reseau.webp" alt="Gustave le bec dans l\'eau, sans réseau" width="319" height="150">' : '') + al2.filter(function (x) { return x.kind === 'verglas' || x.kind === 'vent'; }).map(function (x) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(x.text) + '</span></div>'; }).join('') + (S.bannerMsgs || []).map(function (t) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(t) + '</span></div>'; }).join(''));
+    setHtml($('#alerts-home'), (netErr ? '<img class="scene" src="ui/vide-pas-de-reseau.webp" alt="Gustave le bec dans l\'eau, sans réseau" width="319" height="150">' : '') + AL.map(function (x, i) { return '<button class="alert" data-act="alert" data-id="' + x.f.id + '" data-aid="' + esc(x.al.id) + '"><b aria-hidden="true">⚠</b><span><b>' + esc(EFFECT[x.al.effect] || 'Perturbation') + ' · ligne ' + esc(route(N(x.net).idx.dir[x.f.route + '|' + x.f.d] === undefined ? 0 : N(x.net).data.dirs[N(x.net).idx.dir[x.f.route + '|' + x.f.d]].r, x.net).n) + '</b><br>' + esc(alertText(x.al)) + '</span></button>'; }).join('') + al2.filter(function (x) { return x.kind === 'verglas' || x.kind === 'vent'; }).map(function (x) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(x.text) + '</span></div>'; }).join('') + (S.bannerMsgs || []).map(function (t) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(t) + '</span></div>'; }).join(''));
 
     var hb = '<h2>Prochain départ</h2>';
     if (!S.favs.length) hb += '<p class="hint">Aucun trajet enregistré. Ajoute ton bus ou ton tram pour voir ici le prochain départ.</p><button class="primary" data-act="addgo">Ajouter un trajet</button>';
@@ -348,6 +367,7 @@
   function renderSheet() {
     var s = sh();
     if (s.mode === 'wset') return renderWxSet();
+    if (s.mode === 'alert') return renderAlertSheet();
     var body = $('#sheet-body'), title = $('#sheet-title'), back = $('#sheet-back'), D = N(s.net).data;
     back.hidden = s.mode === 'edit' || s.step === 0;
     if (s.step === 0) {
@@ -397,6 +417,16 @@
         (s.mode === 'edit' ? '<button class="danger" data-act="del">Supprimer ce trajet</button>' : '');
     }
     body.scrollTop = 0;
+  }
+  function fmtDate(t) { return t ? new Date(t * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : ''; }
+  function renderAlertSheet() {
+    var s = sh(), n = N(s.alertNet), al = n.alerts.filter(function (x) { return x.id === s.alertId; })[0], body = $('#sheet-body');
+    $('#sheet-back').hidden = true; $('#sheet-title').textContent = al ? (EFFECT[al.effect] || 'Perturbation') : 'Alerte';
+    if (!al) { body.innerHTML = '<p class="hint">Cette alerte n\'est plus d\'actualité.</p>'; return; }
+    var per = al.periods[0] || [0, 0], when = per[0] || per[1] ? 'Valable ' + (per[0] ? 'du ' + fmtDate(per[0]) + ' ' : '') + (per[1] ? 'jusqu\'au ' + fmtDate(per[1]) : '') : '';
+    var routes = al.routes.slice(0, 4).join(', ');
+    body.innerHTML = '<h3 class="set-h" style="margin-top:0">' + esc(clean(al.header)) + '</h3><p style="line-height:1.5;white-space:pre-line">' + esc(String(al.desc || '').replace(/Ouverture dans un nouvel onglet/g, '').trim()) + '</p>' +
+      (when ? '<p class="hint">' + esc(when) + '.</p>' : '') + (al.url ? '<p><a href="' + esc(al.url) + '" target="_blank" rel="noopener" class="ghost">Voir sur le site du réseau</a></p>' : '') + '<button class="primary" data-act="close">Fermer</button>';
   }
   function setSet(p) { S.set = Object.assign({}, S.set, p); store.set('cp.set', S.set); S.wx.key = ''; render(); }
   function renderWxSet() {
@@ -497,6 +527,11 @@
     if (a === 'group') { S.group = el.dataset.g; render(); }
     else if (a === 'refresh') { quack(); if (!tapDuck(el) && Math.random() < 0.25) whisper(el); refresh(true); }
     else if (a === 'quack') { quack(); if (!tapDuck(el)) whisper(el); }
+    else if (a === 'alert') {
+      var fv = S.favs.filter(function (x) { return x.id === el.dataset.id; })[0]; if (!fv) return;
+      var net = fv.net || 'fb', list = alertsOf(fv, Date.now() / 1000), pick = list.filter(function (x) { return x.id === el.dataset.aid; })[0] || list[0]; if (!pick) return;
+      var s3 = sh(); s3.open = true; s3.mode = 'alert'; s3.alertNet = net; s3.alertId = pick.id; renderSheet(); $('#scrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden';
+    }
     else if (a === 'view') go(el.dataset.v);
     else if (a === 'addgo') { S.view = 'bus'; render(); openSheet('add'); }
     else if (a === 'wxset') { var s2 = sh(); s2.open = true; s2.mode = 'wset'; renderSheet(); $('#scrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.style.overflow = 'hidden'; }

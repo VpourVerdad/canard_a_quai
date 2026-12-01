@@ -151,7 +151,61 @@
     return ok / feed.entities.length;
   }
 
-  var api = { decodeFeed: decodeFeed, buildIndex: buildIndex, arrivalsFor: arrivalsFor, matchRatio: matchRatio };
+  // --- décodage d'un flux service-alerts ------------------------------------------
+  function translated(buf, span) { // TranslatedString : on préfère le français, sinon la première traduction
+    var best = '', fr = '';
+    fields(buf, span[0], span[1], function (f, t, v) {
+      if (f !== 1 || t !== 2) return;
+      var text = '', lang = '';
+      fields(buf, v[0], v[1], function (g, u, w) { if (g === 1 && u === 2) text = str(buf, w); else if (g === 2 && u === 2) lang = str(buf, w); });
+      if (!best) best = text; if (lang.slice(0, 2) === 'fr' && !fr) fr = text;
+    });
+    return fr || best;
+  }
+  function decodeAlerts(buf) {
+    var out = [];
+    fields(buf, 0, buf.length, function (f, t, v) {
+      if (f !== 2 || t !== 2) return;
+      var id = '', al = null;
+      fields(buf, v[0], v[1], function (g, u, w) {
+        if (g === 1 && u === 2) id = str(buf, w);
+        else if (g === 5 && u === 2) {
+          al = { id: id, periods: [], routes: [], stops: [], agency: false, effect: 0, header: '', desc: '', url: '' };
+          fields(buf, w[0], w[1], function (h, x, y) {
+            if (h === 1 && x === 2) { var p = [0, 0]; fields(buf, y[0], y[1], function (i, z, q) { if (i === 1 && z === 0) p[0] = q; else if (i === 2 && z === 0) p[1] = q; }); al.periods.push(p); }
+            else if (h === 5 && x === 2) {
+              fields(buf, y[0], y[1], function (i, z, q) {
+                if (i === 1 && z === 2) al.agency = true;
+                else if (i === 2 && z === 2) al.routes.push(str(buf, q));
+                else if (i === 5 && z === 2) al.stops.push(str(buf, q));
+              });
+            }
+            else if (h === 7 && x === 0) al.effect = y;
+            else if (h === 8 && x === 2) al.url = translated(buf, y);
+            else if (h === 10 && x === 2) al.header = translated(buf, y);
+            else if (h === 11 && x === 2) al.desc = translated(buf, y);
+          });
+        }
+      });
+      if (al) { al.id = id; out.push(al); }
+    });
+    return out;
+  }
+  // Les identifiants de ligne de Rémi diffèrent d'un « _ » entre les horaires et les alertes
+  function normId(s) { return String(s || '').replace('_', ''); }
+  function alertActive(a, now) {
+    if (!a.periods.length) return true;
+    return a.periods.some(function (p) { return (!p[0] || p[0] <= now) && (!p[1] || now <= p[1]); });
+  }
+  function alertsFor(list, routeId, stopId, now) {
+    var r = normId(routeId);
+    return list.filter(function (a) {
+      if (!alertActive(a, now) || !(a.header || a.desc)) return false;
+      return a.routes.some(function (x) { return normId(x) === r; }) || (a.stops.length > 0 && a.stops.indexOf(stopId) >= 0 && !a.routes.length);
+    });
+  }
+
+  var api = { decodeFeed: decodeFeed, decodeAlerts: decodeAlerts, alertsFor: alertsFor, alertActive: alertActive, buildIndex: buildIndex, arrivalsFor: arrivalsFor, matchRatio: matchRatio };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FB = api;
 })(typeof self !== 'undefined' ? self : this);
