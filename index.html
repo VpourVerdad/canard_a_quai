@@ -46,7 +46,8 @@ header { display: flex; align-items: center; gap: 10px; }
 .seg button[aria-selected="true"] { background: var(--blue); color: var(--on-blue); }
 .seg .count { font-size: 12px; font-weight: 700; opacity: .8; }
 .icon-btn { width: 52px; height: 52px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; }
-.icon-btn .gus { --w: 48px; }
+.icon-btn .mascot { display: flex; justify-content: center; align-items: center; width: 100%; height: 100%; line-height: 0; }
+.icon-btn .gus { --w: 54px; flex: none; margin-top: -6px; }
 .icon-btn:active .gus { transform: scale(.9); }
 /* Gustave : un sprite = une ou plusieurs images empilées ; les poses à plusieurs images alternent par pas (kit : marche A/B toutes les 400 ms) */
 .gus { --w: 96px; --ms: 800ms; position: relative; display: inline-block; width: var(--w); aspect-ratio: 13 / 12; transform-origin: 50% 94%; vertical-align: bottom; }
@@ -185,7 +186,7 @@ input[type=search] { width: 100%; font: inherit; padding: 13px 14px; border-radi
 .view[hidden] { display: none; }
 .view { display: flex; flex-direction: column; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 10px; }
-.brand img { height: 46px; width: auto; display: block; }
+.brand > img { height: 46px; width: auto; display: block; }
 .brand .sp { flex: 1; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 14px; display: grid; gap: 8px; }
 .panel h2 { margin: 0; font-size: 18px; }

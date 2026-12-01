@@ -168,7 +168,7 @@
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
       var src = 'ui/nav-' + n + (on ? '-actif' : '-normal') + '.svg'; if (img.getAttribute('src') !== src) img.setAttribute('src', src);
     });
-    document.querySelectorAll('.mascot').forEach(function (m) { m.dataset.w = 44; if (!m._t) GUS.set(m, m.dataset.base || 'debout'); });
+    document.querySelectorAll('.mascot').forEach(function (m) { m.dataset.w = 54; if (!m._t) GUS.set(m, m.dataset.base || 'debout'); });
   }
   function setHtml(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
 
