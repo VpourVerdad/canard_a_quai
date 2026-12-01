@@ -6,6 +6,10 @@
   // pose logique -> images (WebP) + animation. Durées tirées de animations/manifest.json du kit.
   var POSES = {
     debout:        { f: ['debout'], fx: 'breathe' },
+    dodo:          { f: ['dodo-pied'], fx: 'soft', ms: 2600 },
+    attente:       { f: ['attente'] },
+    dock:          { f: ['bus-arrive'] },
+    ok:            { f: ['ok-mare'], fx: 'breathe' },
     marche:        { f: ['marche-a', 'marche-b'], ms: 800 },
     course:        { f: ['cours'], fx: 'bounce', ms: 450 },
     saute:         { f: ['saute'], fx: 'hop' },
@@ -58,6 +62,7 @@
       ['cold', 'froid', 'Ça caille sous les plumes.'],
       ['hot', 'chaud', 'Ça chauffe sous les plumes.'],
       ['wind', 'vent', 'Ça décoiffe !'],
+      ['soon', 'attente', 'Ton bus se rapproche.'],
       ['night', 'nuit', 'Nuit noire, lampe frontale de rigueur.'],
       ['morning', 'matin', 'Debout là-dedans !'],
       ['office', 'bureau', 'Cap sur le bureau.']
@@ -66,7 +71,7 @@
       var why = ctx[order[i][0]];
       if (why) return { key: order[i][0], pose: order[i][1], line: order[i][2], why: why };
     }
-    return { key: 'ok', pose: 'sourire', line: 'Tout baigne dans la mare !', why: ctx.okWhy || 'Rien de spécial à signaler.' };
+    return { key: 'ok', pose: 'ok', line: 'Tout baigne dans la mare !', why: ctx.okWhy || 'Rien de spécial à signaler.' };
   }
 
   var api = { POSES: POSES, html: html, set: set, pick: pick, preload: preload };

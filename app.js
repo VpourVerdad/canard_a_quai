@@ -83,8 +83,8 @@
   function mins(s) { return s < 60 ? '< 1 min' : Math.floor(s / 60) + ' min'; }
 
   // ---------- rendu des cartes (DOM persistant : les animations ne redémarrent pas à chaque seconde) ----------
-  var FLAG = '<img class="flag" src="assets/panneau-arret.svg" alt="">';
-  var POSE = { sleep: 'debout', hop: 'saute', rush: 'course', lost: 'perdu', run: 'marche' };
+  var FLAG = '<img class="flag" src="ui/panneau-arret.webp" alt="" width="60" height="107">';
+  var POSE = { sleep: 'dodo', hop: 'saute', dock: 'dock', rush: 'course', lost: 'perdu', run: 'marche' };
   var TEMPLATE = '<div class="top"><span class="bdgw"></span><div class="meta"><div class="dest"></div><div class="stop"></div></div><button class="more" data-act="edit" aria-label="Modifier ce trajet">⋯</button></div>' +
     '<div class="main"><div class="eta"></div><div class="sub"></div></div>' +
     '<div class="track" aria-hidden="true"><div class="lane"><span class="duckwrap sleep"><span class="bubble"></span><span class="gslot"></span></span></div>' + FLAG + '</div>' +
@@ -135,6 +135,7 @@
       if (pick > 0) missed = 'Trop tôt pour toi : passe dans ' + mins(arr[0].t - now);
       if (a.sched) { state = 'sleep'; }
       else if (walkS && leave <= 0 && s > 0) { state = 'rush'; bubble = 'Cours !'; pct = 0.94; }
+      else if (s <= 0) { state = 'dock'; bubble = 'À quai !'; pct = 0.94; }
       else if (s < 60) { state = 'hop'; bubble = 'Coin-coin !'; pct = 0.94; }
       else { state = 'run'; pct = 0.06 + 0.88 * (1 - Math.min(s, 900) / 900); }
     }
@@ -151,7 +152,7 @@
     var egg = el.querySelector('.egg'); if (egg) egg.style.left = dw.style.left;
   }
 
-  var HELLO = function (g) { return '<div class="hello"><span class="big" data-act="quack" data-base="perdu" data-w="150" role="img" aria-label="Gustave">' + GUS.html('perdu', { w: 150 }) + '</span><h2>' + (g === 'home' ? 'Départ de la maison' : 'Départ du travail') + '</h2><p>Mare vide ! Ajoute ton premier trajet : la ligne, la direction et l\'arrêt. Gustave guette ton bus. <b>Le quotidien sans prise de bec.</b></p><button class="primary" data-act="add">Ajouter un trajet</button></div>'; };
+  var HELLO = function (g) { return '<div class="hello"><img class="scene" src="ui/vide-aucun-trajet.webp" alt="Gustave devant un panneau d\'arrêt vide" width="322" height="148"><h2>' + (g === 'home' ? 'Départ de la maison' : 'Départ du travail') + '</h2><p>Mare vide ! Ajoute ton premier trajet : la ligne, la direction et l\'arrêt. Gustave guette ton bus. <b>Le quotidien sans prise de bec.</b></p><button class="primary" data-act="add">Ajouter un trajet</button></div>'; };
 
   // ---------- navigation ----------
   var VIEWS = ['home', 'bus', 'wx'];
@@ -218,6 +219,8 @@
     var ctx = {}, d = new Date(now * 1000), hr = d.getHours() + d.getMinutes() / 60, pre = res && !res.isToday ? res.label + ' : ' : '';
     if (netErr) ctx.net = 'Pas de réseau : les horaires affichés peuvent être anciens.';
     if (fo && (fo.walkS ? fo.leave <= 60 : fo.s <= 120)) ctx.leave = fo.leave <= 0 && fo.walkS ? 'File maintenant : ton ' + esc(fo.i.r.n) + ' arrive dans ' + mins(fo.s) + '.' : 'Ton ' + esc(fo.i.r.n) + ' arrive dans ' + mins(fo.s) + '.';
+    if (fo && !ctx.leave && fo.s > 0 && (fo.walkS ? fo.leave : fo.s) <= 600) ctx.soon = 'Ton ' + esc(fo.i.r.n) + ' passe dans ' + mins(fo.s) + (fo.walkS ? ' : pars dans ' + mins(Math.max(fo.leave, 0)) : '') + '.';
+    $('#mare-matin').hidden = !(hr >= 4 && hr < 11);
     if (res) {
       ['ice', 'rain', 'cold', 'hot', 'wind', 'night'].forEach(function (k) { if (res.flags[k]) ctx[k] = pre + res.flags[k]; });
       if (res.office && res.isToday && hr < 9.5) ctx.morning = 'Départ prévu à ' + WX.fmt(WX.toMin(res.cfg.morning)) + ', retour vers ' + WX.fmt(WX.toMin(res.cfg.evening)) + '.';
@@ -233,12 +236,12 @@
     var al = [];
     if (res) res.alerts.forEach(function (x) { if (x.kind !== 'nuit' || !ctx.night) al.push(x); });
     var al2 = res ? res.alerts : [];
-    setHtml($('#alerts-home'), al2.filter(function (x) { return x.kind === 'verglas' || x.kind === 'vent'; }).map(function (x) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(x.text) + '</span></div>'; }).join('') + (S.bannerMsgs || []).map(function (t) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(t) + '</span></div>'; }).join(''));
+    setHtml($('#alerts-home'), (netErr ? '<img class="scene" src="ui/vide-pas-de-reseau.webp" alt="Gustave le bec dans l\'eau, sans réseau" width="319" height="150">' : '') + al2.filter(function (x) { return x.kind === 'verglas' || x.kind === 'vent'; }).map(function (x) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(x.text) + '</span></div>'; }).join('') + (S.bannerMsgs || []).map(function (t) { return '<div class="alert"><b aria-hidden="true">⚠</b><span>' + esc(t) + '</span></div>'; }).join(''));
 
     var hb = '<h2>Prochain départ</h2>';
     if (!S.favs.length) hb += '<p class="hint">Aucun trajet enregistré. Ajoute ton bus ou ton tram pour voir ici le prochain départ.</p><button class="primary" data-act="addgo">Ajouter un trajet</button>';
     else if (!used().every(function (k) { return N(k).data; })) hb += '<p class="hint">Gustave pêche les horaires…</p>';
-    else if (!fo) hb += '<p class="hint">Aucun passage utile pour le moment. Mare déserte !</p><button class="ghost more-l" data-act="view" data-v="bus">Voir mes trajets</button>';
+    else if (!fo) hb += '<img class="scene" src="ui/vide-service-termine.webp" alt="Gustave endormi sur un banc d\'arrêt" width="328" height="149"><p class="hint">Aucun passage utile pour le moment : service terminé ou pas encore commencé. Mare déserte !</p><button class="ghost more-l" data-act="view" data-v="bus">Voir mes trajets</button>';
     else {
       var e = eta(fo.s), f = fo.f;
       hb += '<div class="top"><span class="bdgw">' + badge(fo.i.r) + '</span><div class="meta"><div class="dest">→ ' + esc(fo.a.head || fo.i.dir.h) + '</div><div class="stop">' + esc(fo.i.n.stopName[f.stop] || f.stop) + '</div></div></div>' +

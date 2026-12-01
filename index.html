@@ -46,10 +46,10 @@ header { display: flex; align-items: center; gap: 10px; }
 .seg button[aria-selected="true"] { background: var(--blue); color: var(--on-blue); }
 .seg .count { font-size: 12px; font-weight: 700; opacity: .8; }
 .icon-btn { width: 52px; height: 52px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; overflow: hidden; }
-.icon-btn .gus { --w: 44px; }
+.icon-btn .gus { --w: 48px; }
 .icon-btn:active .gus { transform: scale(.9); }
 /* Gustave : un sprite = une ou plusieurs images empilées ; les poses à plusieurs images alternent par pas (kit : marche A/B toutes les 400 ms) */
-.gus { --w: 96px; --ms: 800ms; position: relative; display: inline-block; width: var(--w); aspect-ratio: 320 / 340; transform-origin: 50% 94%; vertical-align: bottom; }
+.gus { --w: 96px; --ms: 800ms; position: relative; display: inline-block; width: var(--w); aspect-ratio: 13 / 12; transform-origin: 50% 94%; vertical-align: bottom; }
 .gus img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; user-select: none; -webkit-user-drag: none; }
 .gus.n2 img, .gus.n3 img { opacity: 0; animation: fr2 var(--ms) steps(1) infinite; }
 .gus.n3 img { animation-name: fr3; }
@@ -91,15 +91,15 @@ header { display: flex; align-items: center; gap: 10px; }
 .leave.now { color: var(--warn); }
 .next { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
 .pill { background: var(--paper); border-radius: 999px; padding: 4px 10px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
-.track { position: relative; height: 92px; margin-top: 2px; }
-.lane { position: absolute; left: 0; right: 36px; top: 0; bottom: 0; }
+.track { position: relative; height: 96px; margin-top: 2px; }
+.lane { position: absolute; left: 0; right: 44px; top: 0; bottom: 0; }
 .lane::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 30px; border-radius: 10px;
   background: url(assets/mare.svg) 0 100% / auto 100% repeat-x; animation: flow 9s linear infinite; }
 @keyframes flow { to { background-position-x: -111px; } }
-.flag { position: absolute; right: 0; bottom: 0; height: 60px; width: auto; }
-.duckwrap { position: absolute; bottom: 8px; left: 6%; width: 78px; margin-left: -39px; transition: left 1s linear; z-index: 1; }
-.duckwrap .gus { --w: 78px; display: block; }
-.bubble { position: absolute; bottom: 82px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--ink); color: var(--paper);
+.flag { position: absolute; right: 0; bottom: 0; height: 84px; width: auto; }
+.duckwrap { position: absolute; bottom: 8px; left: 6%; width: 90px; margin-left: -45px; transition: left 1s linear; z-index: 1; }
+.duckwrap .gus { --w: 90px; display: block; }
+.bubble { position: absolute; bottom: 86px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--ink); color: var(--paper);
   font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 10px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 .bubble.on { opacity: 1; } .bubble.r { left: auto; right: -14px; transform: none; }
 .card { position: relative; z-index: 0; transition: transform .45s ease-in, opacity .45s ease-in; }
@@ -194,7 +194,7 @@ input[type=search] { width: 100%; font: inherit; padding: 13px 14px; border-radi
 .hero .t { grid-column: 1; align-self: start; display: grid; gap: 6px; }
 .hero h1 { margin: 0; font-size: 24px; line-height: 1.15; }
 .hero p { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
-.hero .gus { --w: 118px; grid-column: 2; grid-row: 1; }
+.hero .gus { --w: 132px; grid-column: 2; grid-row: 1; }
 .kv { display: flex; align-items: center; gap: 12px; }
 .kv .big { font-family: var(--font); font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .kv .big small { font-size: 16px; color: var(--muted); margin-left: 4px; }
@@ -223,6 +223,8 @@ input[type=search] { width: 100%; font: inherit; padding: 13px 14px; border-radi
 .field input[type=time] { font: inherit; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); width: 8em; }
 .ghost { color: var(--blue); font-weight: 700; padding: 8px 4px; }
 .loc { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.scene { width: 100%; height: auto; border-radius: 20px; display: block; } .scene[hidden] { display: none; }
+.hello .scene { border-radius: 14px; }
 .note { color: var(--muted); font-size: 12px; text-align: center; line-height: 1.4; }
 .note a { color: inherit; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -232,8 +234,9 @@ input[type=search] { width: 100%; font: inherit; padding: 13px 14px; border-radi
 <body>
 <div id="app">
   <section id="view-home" class="view" aria-label="Accueil">
-    <header class="brand"><img src="gustave/logo.webp" alt="Coin de Poche, le quotidien sans prise de bec" width="136" height="46"><span class="sp"></span>
+    <header class="brand"><img src="gustave/logo.webp" alt="Coin de Poche, le quotidien sans prise de bec" width="161" height="46"><span class="sp"></span>
       <button class="icon-btn" data-act="quack" aria-label="Gustave : touche-le pour un coin-coin"><span class="mascot" data-base="debout"></span></button></header>
+    <img class="scene" id="mare-matin" src="ui/scene-mare-matin.webp" alt="" width="799" height="172">
     <div id="alerts-home" class="alerts" role="status"></div>
     <section class="hero" id="hero" aria-live="polite"></section>
     <section class="panel" id="home-bus"></section>

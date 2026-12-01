@@ -67,4 +67,4 @@ Les animations sont désactivées si ton téléphone est réglé sur « réduire
 
 ## Graphismes
 
-Kit « Coin de Poche » : poses de Gustave en WebP dans `gustave/` (nettoyées et recadrées depuis le kit PNG, canevas commun 320 × 340), pictogrammes de navigation et météo dans `ui/`, polices Balsamiq Sans et Nunito Sans dans `fonts/` (hébergées localement). Le choix des poses est centralisé dans `gustave.js` ; la météo (analyse et phrases) dans `weather.js`.
+Kit « Coin de Poche » : poses de Gustave en WebP dans `gustave/` (21 poses, canevas commun 416 × 384, pieds alignés au sol), scènes et panneau d'arrêt dans `ui/`, pictogrammes de navigation et météo dans `ui/`, polices Balsamiq Sans et Nunito Sans dans `fonts/` (hébergées localement). Le choix des poses est centralisé dans `gustave.js` ; la météo (analyse et phrases) dans `weather.js`.
